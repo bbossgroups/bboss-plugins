@@ -1,15 +1,16 @@
 package org.frameworkset.rocketmq;
 
 import com.frameworkset.util.SimpleStringUtil;
-import org.apache.rocketmq.acl.common.AclClientRPCHook;
-import org.apache.rocketmq.acl.common.SessionCredentials;
-import org.apache.rocketmq.client.exception.MQBrokerException;
-import org.apache.rocketmq.client.exception.MQClientException;
-import org.apache.rocketmq.client.producer.DefaultMQProducer;
-import org.apache.rocketmq.client.producer.SendCallback;
-import org.apache.rocketmq.client.producer.SendResult;
-import org.apache.rocketmq.common.message.Message;
-import org.apache.rocketmq.remoting.exception.RemotingException;
+import org.apache.rocketmq.client.apis.ClientConfiguration;
+import org.apache.rocketmq.client.apis.ClientConfigurationBuilder;
+import org.apache.rocketmq.client.apis.ClientException;
+import org.apache.rocketmq.client.apis.ClientServiceProvider;
+import org.apache.rocketmq.client.apis.StaticSessionCredentialsProvider;
+import org.apache.rocketmq.client.apis.message.Message;
+import org.apache.rocketmq.client.apis.message.MessageBuilder;
+import org.apache.rocketmq.client.apis.producer.Producer;
+import org.apache.rocketmq.client.apis.producer.ProducerBuilder;
+import org.apache.rocketmq.client.apis.producer.SendReceipt;
 import org.frameworkset.rocketmq.codec.CodecSerial;
 import org.frameworkset.rocketmq.codec.RocketmqCodecUtil;
 import org.frameworkset.rocketmq.codec.StringBytesCodecSerial;
@@ -17,18 +18,46 @@ import org.frameworkset.rocketmq.codec.StringCodecSerial;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.time.Duration;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutionException;
 
 
 
 public class RocketmqProductor {
-	private DefaultMQProducer producer = null;
+	private Producer producer = null;
+	private ClientServiceProvider provider = null;
 	private static final Logger logger = LoggerFactory.getLogger(RocketmqProductor.class);
 	private boolean sendDatatoRocketmq = true;
     private Map<String,Object> productorPropes;
     
+    /**
+     * rocketmq 5.x生产者组标识，rocketmq-client-java不再要求配置生产者组，保留用于兼容配置
+     */
     private String productGroup;
+    /**
+     * @deprecated rocketmq-client-java需要配置Proxy的endpoints，namesrvAddr仅作为endpoints未配置时的兼容回退
+     */
+    @Deprecated
     private String namesrvAddr;
+    /**
+     * rocketmq 5.x Proxy接入点地址，例如：ip1:8080;ip2:8080
+     */
+    private String endpoints;
+    /**
+     * 命名空间
+     */
+    private String namespace;
+    /**
+     * 请求超时时间，单位：毫秒
+     */
+    private Long requestTimeout;
+    /**
+     * 消息发送最大尝试次数
+     */
+    private Integer maxAttempts;
     private String valueCodecSerial;
     private String keyCodecSerial;
 
@@ -76,6 +105,38 @@ public class RocketmqProductor {
         return namesrvAddr;
     }
 
+    public String getEndpoints() {
+        return endpoints;
+    }
+
+    public void setEndpoints(String endpoints) {
+        this.endpoints = endpoints;
+    }
+
+    public String getNamespace() {
+        return namespace;
+    }
+
+    public void setNamespace(String namespace) {
+        this.namespace = namespace;
+    }
+
+    public Long getRequestTimeout() {
+        return requestTimeout;
+    }
+
+    public void setRequestTimeout(Long requestTimeout) {
+        this.requestTimeout = requestTimeout;
+    }
+
+    public Integer getMaxAttempts() {
+        return maxAttempts;
+    }
+
+    public void setMaxAttempts(Integer maxAttempts) {
+        this.maxAttempts = maxAttempts;
+    }
+
     public void destroy(){
 		synchronized (this) {
 			if(destroied)
@@ -85,7 +146,7 @@ public class RocketmqProductor {
 
 		try {
 			if (producer != null) {
-				producer.shutdown();
+				producer.close();
 			}
 		}
 		catch (Exception e){
@@ -96,21 +157,22 @@ public class RocketmqProductor {
 		 
 		
 	}
+
+	private String resolveEndpoints(){
+		if(SimpleStringUtil.isNotEmpty(endpoints)){
+			return endpoints;
+		}
+		if(SimpleStringUtil.isNotEmpty(namesrvAddr)){
+			logger.warn("rocketmq-client-java requires proxy endpoints (such as ip:8080), namesrvAddr[{}] will be used as endpoints, please configure endpoints instead", namesrvAddr);
+			return namesrvAddr;
+		}
+		throw new RockemqException("endpoints is required for RocketmqProductor");
+	}
 	
 	public void init(){
 		if(sendDatatoRocketmq) {
-            DefaultMQProducer producer = null;
+            Producer producer = null;
             try {
-                /*
-                 * Instantiate with a producer group name.
-                 */
-                AclClientRPCHook auth = null;
-                if(SimpleStringUtil.isNotEmpty(accessKey)) {
-                    SessionCredentials sessionCredentials = new SessionCredentials(accessKey, secretKey, securityToken);
-                    sessionCredentials.setSignature(signature);
-                    auth = new AclClientRPCHook(sessionCredentials);
-                }
-                producer = new DefaultMQProducer(productGroup,auth);
                 if(SimpleStringUtil.isNotEmpty(valueCodecSerial) ){
                     valueCodecSerial_ = RocketmqCodecUtil.convertCodecSerial(valueCodecSerial,false,productorPropes);
                 }
@@ -124,39 +186,52 @@ public class RocketmqProductor {
                 else{
                     keyCodecSerial_ = new StringCodecSerial();
                 }
-                /*
-                 * Specify name server addresses.
-                 *
-                 * Alternatively, you may specify name server addresses via exporting environmental variable: NAMESRV_ADDR
-                 * <pre>
-                 * {@code
-                 *  producer.setNamesrvAddr("name-server1-ip:9876;name-server2-ip:9876");
-                 * }
-                 * </pre>
-                 */
-                // Uncomment the following line while debugging, namesrvAddr should be set to your local address
-                producer.setNamesrvAddr(namesrvAddr);
-    
+                String _endpoints = resolveEndpoints();
+                ClientConfigurationBuilder configBuilder = ClientConfiguration.newBuilder();
+                configBuilder.setEndpoints(_endpoints);
+                if(SimpleStringUtil.isNotEmpty(namespace)){
+                    configBuilder.setNamespace(namespace);
+                }
+                if(requestTimeout != null && requestTimeout > 0){
+                    configBuilder.setRequestTimeout(Duration.ofMillis(requestTimeout));
+                }
                 if(enableSsl != null){
-                    producer.setUseTLS(enableSsl);
+                    configBuilder.enableSsl(enableSsl);
+                }
+                else{
+                    configBuilder.enableSsl(false);
+                }
+                if(SimpleStringUtil.isNotEmpty(accessKey)){
+                    StaticSessionCredentialsProvider credentialsProvider;
+                    if(SimpleStringUtil.isNotEmpty(securityToken)){
+                        credentialsProvider = new StaticSessionCredentialsProvider(accessKey, secretKey, securityToken);
+                    }
+                    else{
+                        credentialsProvider = new StaticSessionCredentialsProvider(accessKey, secretKey);
+                    }
+                    configBuilder.setCredentialProvider(credentialsProvider);
+                }
+                ClientConfiguration clientConfiguration = configBuilder.build();
+                ClientServiceProvider provider = ClientServiceProvider.loadService();
+                ProducerBuilder producerBuilder = provider.newProducerBuilder()
+                        .setClientConfiguration(clientConfiguration);
+                if(maxAttempts != null && maxAttempts > 0){
+                    producerBuilder.setMaxAttempts(maxAttempts);
                 }
                 if(logger.isInfoEnabled()) {
-                    logger.info("producer namesrvAddr:{},enableSsl:{},productGroup:{},accessKey:{}, secretKey:{}, securityToken:{},signature:{}" +
-                                    ",keyCodecSerial:{},valueCodecSerial:{}", namesrvAddr, enableSsl, productGroup,
+                    logger.info("producer endpoints:{},namespace:{},requestTimeout:{},maxAttempts:{},enableSsl:{},productGroup:{},accessKey:{}, secretKey:{}, securityToken:{},signature:{}" +
+                                    ",keyCodecSerial:{},valueCodecSerial:{}", _endpoints, namespace, requestTimeout, maxAttempts, enableSsl, productGroup,
                             accessKey, "******"/*secretKey*/, securityToken, signature,
                             keyCodecSerial_ != null ? keyCodecSerial_.getClass().getCanonicalName() : "",
                             valueCodecSerial_ != null ? valueCodecSerial_.getClass().getCanonicalName() : "");
                 }
-                /*
-                 * Launch the instance.
-                 */
-                
-                producer.start();
+                producer = producerBuilder.build();
+                this.provider = provider;
                 this.producer = producer;
             } catch (Exception e) {
                 if(producer != null){
                     try {
-                        producer.shutdown();
+                        producer.close();
                     }
                     catch (Exception ex){
                         
@@ -168,6 +243,73 @@ public class RocketmqProductor {
 
 
 	}
+
+    private Message buildMessage(final String topic, final Object keys, final Object data, String tag){
+        if(provider == null){
+            throw new RockemqException("RocketmqProductor has not been initialized");
+        }
+        byte[] body = valueCodecSerial_.serial(data);
+        MessageBuilder messageBuilder = provider.newMessageBuilder()
+                .setTopic(topic)
+                .setBody(body != null ? body : new byte[0]);
+        if(SimpleStringUtil.isNotEmpty(tag)){
+            messageBuilder.setTag(tag);
+        }
+        if(keys != null){
+            String key = keyCodecSerial_.serial(keys);
+            if(SimpleStringUtil.isNotEmpty(key)){
+                messageBuilder.setKeys(key);
+            }
+        }
+        return messageBuilder.build();
+    }
+
+    private static Throwable unwrap(Throwable throwable){
+        Throwable result = throwable;
+        while((result instanceof CompletionException || result instanceof ExecutionException) && result.getCause() != null){
+            result = result.getCause();
+        }
+        return result;
+    }
+
+    /**
+     * 异步发送消息，callback为null时等同于oneway发送（忽略发送结果，仅记录发送异常日志）
+     */
+    private void doSendAsync(final Message msg, final SendCallback callback){
+        try {
+            CompletableFuture<SendReceipt> future = producer.sendAsync(msg);
+            if(callback != null) {
+                future.whenComplete((sendReceipt, throwable) -> {
+                    if(throwable == null) {
+                        callback.onSuccess(sendReceipt);
+                    }
+                    else {
+                        callback.onException(unwrap(throwable));
+                    }
+                });
+            }
+            else {
+                future.whenComplete((sendReceipt, throwable) -> {
+                    if(throwable != null) {
+                        logger.error("send message async failed,topic:{},messageId:{}", msg.getTopic(), sendReceipt != null ? sendReceipt.getMessageId() : "", unwrap(throwable));
+                    }
+                });
+            }
+        } catch (Exception e) {
+            throw new RockemqException(e);
+        }
+    }
+
+    private SendReceipt doSendSync(final Message msg){
+        try {
+            return producer.send(msg);
+        } catch (ClientException e) {
+            throw new RockemqException(e);
+        } catch (Exception e) {
+            throw new RockemqException(e);
+        }
+    }
+
     public void send(final String topic,  final Object data ){
         send(  topic,  null, data, (String)null, (SendCallback)null);
     }
@@ -195,7 +337,7 @@ public class RocketmqProductor {
         send(  topic,  keys, data, tag, (SendCallback)null);
     }
 
-    public DefaultMQProducer getProducer() {
+    public Producer getProducer() {
         return producer;
     }
 
@@ -203,63 +345,8 @@ public class RocketmqProductor {
 
 		if(sendDatatoRocketmq){
 			if(producer != null) {
-                /*
-                 * Create a message instance, specifying topic, tag and message body.
-                 */
-                Message msg = new Message(topic /* Topic */,
-                        tag /* Tag */,
-                        keys != null?keyCodecSerial_.serial(keys):null,/* keys*/
-                        valueCodecSerial_.serial(data) /* Message body */
-                );
-
-              
-                /*
-                 * There are different ways to send message, if you don't care about the send result,you can use this way
-                 * {@code
-                 * producer.sendOneway(msg);
-                 * }
-                 */
-
-                /*
-                 * if you want to get the send result in a synchronize way, you can use this send method
-                 * {@code
-                 * SendResult sendResult = producer.send(msg);
-                 * System.out.printf("%s%n", sendResult);
-                 * }
-                 */
-
-                /*
-                 * if you want to get the send result in a asynchronize way, you can use this send method
-                 * {@code
-                 *
-                 *  producer.send(msg, new SendCallback() {
-                 *  @Override
-                 *  public void onSuccess(SendResult sendResult) {
-                 *      // do something
-                 *  }
-                 *
-                 *  @Override
-                 *  public void onException(Throwable e) {
-                 *      // do something
-                 *  }
-                 *});
-                 *
-                 *}
-                 */
-                try {
-                    if(callback != null) {
-                        producer.send(msg, callback);
-                    }
-                    else{
-                        producer.sendOneway(msg);
-                    }
-                } catch (MQClientException e) {
-                    throw new RockemqException(e);
-                } catch (RemotingException e) {
-                    throw new RockemqException(e);
-                } catch (InterruptedException e) {
-                    throw new RockemqException(e);
-                }
+                Message msg = buildMessage(topic, keys, data, tag);
+                doSendAsync(msg, callback);
             }
             else {
                 if (logger.isInfoEnabled())
@@ -271,63 +358,11 @@ public class RocketmqProductor {
 				logger.info("Ignore send Data to Rocketmq:sendDatatoRocketmq={} ", sendDatatoRocketmq);
 		}
 	}
-    public void send(Message msg){
-        send(msg,(SendCallback)null);
-    }
     public void send(Message msg, SendCallback callback){
 
         if(sendDatatoRocketmq){
             if(producer != null) {
-                
-
-
-                /*
-                 * There are different ways to send message, if you don't care about the send result,you can use this way
-                 * {@code
-                 * producer.sendOneway(msg);
-                 * }
-                 */
-
-                /*
-                 * if you want to get the send result in a synchronize way, you can use this send method
-                 * {@code
-                 * SendResult sendResult = producer.send(msg);
-                 * System.out.printf("%s%n", sendResult);
-                 * }
-                 */
-
-                /*
-                 * if you want to get the send result in a asynchronize way, you can use this send method
-                 * {@code
-                 *
-                 *  producer.send(msg, new SendCallback() {
-                 *  @Override
-                 *  public void onSuccess(SendResult sendResult) {
-                 *      // do something
-                 *  }
-                 *
-                 *  @Override
-                 *  public void onException(Throwable e) {
-                 *      // do something
-                 *  }
-                 *});
-                 *
-                 *}
-                 */
-                try {
-                    if(callback != null) {
-                        producer.send(msg, callback);
-                    }
-                    else{
-                        producer.sendOneway(msg);
-                    }
-                } catch (MQClientException e) {
-                    throw new RockemqException(e);
-                } catch (RemotingException e) {
-                    throw new RockemqException(e);
-                } catch (InterruptedException e) {
-                    throw new RockemqException(e);
-                }
+                doSendAsync(msg, callback);
             }
             else {
                 if (logger.isInfoEnabled())
@@ -339,64 +374,28 @@ public class RocketmqProductor {
                 logger.info("Ignore send Data to Rocketmq:sendDatatoRocketmq={} ", sendDatatoRocketmq);
         }
     }
-    public SendResult sendSynWithKeys(final String topic, final Object keys, final Object data){
+    public SendReceipt sendSynWithKeys(final String topic, final Object keys, final Object data){
         return send(  topic,  keys,   data, (String)null);
     }
-    public SendResult sendSynWithTag(final String topic,   final Object data, String tag){
+    public SendReceipt sendSynWithTag(final String topic,   final Object data, String tag){
         return send(  topic,  null,   data, tag);
     }
-    public SendResult send(Message msg,
+    public SendReceipt send(Message msg,
                            long timeout){
+        if(timeout > 0 && logger.isDebugEnabled()){
+            logger.debug("rocketmq-client-java send timeout is configured by requestTimeout of RocketmqProductor, ignore timeout:{}", timeout);
+        }
+        return send(msg);
+    }
+    public SendReceipt sendSyn(final String topic, final Object data){
+        return send( topic, null, data, (String)null);
+    }
+    public SendReceipt send(final String topic, final Object keys, final Object data, String tag){
+
         if(sendDatatoRocketmq){
             if(producer != null) {
-                
-
-
-                /*
-                 * There are different ways to send message, if you don't care about the send result,you can use this way
-                 * {@code
-                 * producer.sendOneway(msg);
-                 * }
-                 */
-
-                /*
-                 * if you want to get the send result in a synchronize way, you can use this send method
-                 * {@code
-                 * SendResult sendResult = producer.send(msg);
-                 * System.out.printf("%s%n", sendResult);
-                 * }
-                 */
-
-                /*
-                 * if you want to get the send result in a asynchronize way, you can use this send method
-                 * {@code
-                 *
-                 *  producer.send(msg, new SendCallback() {
-                 *  @Override
-                 *  public void onSuccess(SendResult sendResult) {
-                 *      // do something
-                 *  }
-                 *
-                 *  @Override
-                 *  public void onException(Throwable e) {
-                 *      // do something
-                 *  }
-                 *});
-                 *
-                 *}
-                 */
-                try {
-                    SendResult sendResult = producer.send(msg,timeout);
-                    return sendResult;
-                } catch (MQClientException e) {
-                    throw new RockemqException(e);
-                } catch (RemotingException e) {
-                    throw new RockemqException(e);
-                } catch (InterruptedException e) {
-                    throw new RockemqException(e);
-                } catch (MQBrokerException e) {
-                    throw new RockemqException(e);
-                }
+                Message msg = buildMessage(topic, keys, data, tag);
+                return doSendSync(msg);
             }
             else {
                 if (logger.isInfoEnabled())
@@ -405,72 +404,15 @@ public class RocketmqProductor {
         }
         else{
             if(logger.isInfoEnabled())
-                logger.info("Ignore send Data to Kafka:sendDatatoRocketmq={} ", sendDatatoRocketmq);
+                logger.info("Ignore send Data to Rocketmq:sendDatatoRocketmq={} ", sendDatatoRocketmq);
         }
         return null;
     }
-    public SendResult sendSyn(final String topic, final Object data){
-        return send( topic, null, data, (String)null);
-    }
-    public SendResult send(final String topic, final Object keys, final Object data, String tag){
 
+    public SendReceipt send(Message msg){
         if(sendDatatoRocketmq){
             if(producer != null) {
-                /*
-                 * Create a message instance, specifying topic, tag and message body.
-                 */
-                Message msg = new Message(topic /* Topic */,
-                        tag /* Tag */,
-                        keys != null?keyCodecSerial_.serial(keys):null,/* keys*/
-                        valueCodecSerial_.serial(data) /* Message body */
-                );
-
-
-                /*
-                 * There are different ways to send message, if you don't care about the send result,you can use this way
-                 * {@code
-                 * producer.sendOneway(msg);
-                 * }
-                 */
-
-                /*
-                 * if you want to get the send result in a synchronize way, you can use this send method
-                 * {@code
-                 * SendResult sendResult = producer.send(msg);
-                 * System.out.printf("%s%n", sendResult);
-                 * }
-                 */
-
-                /*
-                 * if you want to get the send result in a asynchronize way, you can use this send method
-                 * {@code
-                 *
-                 *  producer.send(msg, new SendCallback() {
-                 *  @Override
-                 *  public void onSuccess(SendResult sendResult) {
-                 *      // do something
-                 *  }
-                 *
-                 *  @Override
-                 *  public void onException(Throwable e) {
-                 *      // do something
-                 *  }
-                 *});
-                 *
-                 *}
-                 */
-                try {
-                    SendResult sendResult = producer.send(msg);
-                    return sendResult;
-                } catch (MQClientException e) {
-                    throw new RockemqException(e);
-                } catch (RemotingException e) {
-                    throw new RockemqException(e);
-                } catch (InterruptedException e) {
-                    throw new RockemqException(e);
-                } catch (MQBrokerException e) {
-                    throw new RockemqException(e);
-                }
+                return doSendSync(msg);
             }
             else {
                 if (logger.isInfoEnabled())
@@ -479,7 +421,7 @@ public class RocketmqProductor {
         }
         else{
             if(logger.isInfoEnabled())
-                logger.info("Ignore send Data to Kafka:sendDatatoRocketmq={} ", sendDatatoRocketmq);
+                logger.info("Ignore send Data to Rocketmq:sendDatatoRocketmq={} ", sendDatatoRocketmq);
         }
         return null;
     }

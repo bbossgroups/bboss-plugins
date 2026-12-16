@@ -1,6 +1,6 @@
 package org.frameworkset.rocketmq;
 
-import org.apache.rocketmq.client.producer.SendResult;
+import org.apache.rocketmq.client.apis.producer.SendReceipt;
 
 public class TestRocketmqProductor {
 
@@ -10,7 +10,7 @@ public class TestRocketmqProductor {
 
         for (int i = 0; i < 10000; i++) {
             try {
-                SendResult sendResult = rocketmqProductor.sendSynWithTag("TestTopic","Hello RocketMQ " + i,"A");
+                SendReceipt sendResult = rocketmqProductor.sendSynWithTag("TestTopic","Hello RocketMQ " + i,"A");
                
                 /*
                  * There are different ways to send message, if you don't care about the send result,you can use this way

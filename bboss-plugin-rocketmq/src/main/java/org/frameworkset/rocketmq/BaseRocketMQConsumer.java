@@ -1,12 +1,11 @@
 package org.frameworkset.rocketmq;
 
-import org.frameworkset.rocketmq.codec.CodecDeserial;
 import org.frameworkset.rocketmq.codec.BytesCodecDeserial;
+import org.frameworkset.rocketmq.codec.CodecDeserial;
 import org.frameworkset.rocketmq.codec.RocketmqCodecUtil;
 import org.frameworkset.spi.support.ApplicationObjectSupport;
-import org.frameworkset.util.shutdown.ShutdownUtil;
 
-import java.util.*;
+import java.util.Map;
  
 
 public class BaseRocketMQConsumer extends ApplicationObjectSupport implements RocketMQListener {
@@ -20,6 +19,26 @@ public class BaseRocketMQConsumer extends ApplicationObjectSupport implements Ro
     protected String endpoints ;
     protected Boolean enableSsl ;
     protected String tag  ;
+    /**
+     * 命名空间
+     */
+    private String namespace;
+    /**
+     * 请求超时时间，单位：毫秒
+     */
+    private Long requestTimeout;
+    /**
+     * 长轮询等待时间，单位：毫秒
+     */
+    private Long awaitDuration;
+    /**
+     * 拉取到的消息在ack前的不可见时长，单位：毫秒
+     */
+    private Long invisibleDuration;
+    /**
+     * 是否自动ack，true：消息拉取后立即ack；false：默认手动ack，批量存储成功后才ack
+     */
+    private Boolean autoAck = false;
     
     private String consumerGroup;
 
@@ -78,15 +97,11 @@ public class BaseRocketMQConsumer extends ApplicationObjectSupport implements Ro
 	protected String valueDeserializer;
 
     /**
-     * 从rocketmq一次性拉取的最大记录数据
+     * 从rocketmq一次性拉取的最大记录数据，同时也是批量消费的批次大小
      */
     protected Integer maxPollRecords;
 
 
-    /**
-     * 工作线程分批处理的记录数，默认和maxPollRecords一致
-     */
-    protected Integer consumeMessageBatchMaxSize;
 	protected Integer workThreads ;
     private Object lock = new Object();
 	
@@ -95,13 +110,6 @@ public class BaseRocketMQConsumer extends ApplicationObjectSupport implements Ro
  
   
  
-    public Integer getConsumeMessageBatchMaxSize() {
-        return consumeMessageBatchMaxSize;
-    }
-
-    public void setConsumeMessageBatchMaxSize(Integer consumeMessageBatchMaxSize) {
-        this.consumeMessageBatchMaxSize = consumeMessageBatchMaxSize;
-    }
 	public String getTopic() {
 		return topic;
 	}
@@ -227,8 +235,8 @@ public class BaseRocketMQConsumer extends ApplicationObjectSupport implements Ro
     public void run(boolean addShutdownHook){
         final String[] topics = topic.split("\\,"); 
         synchronized (lock) {
-            BaseRocketMQConsumerThread baseRocketMQConsumerThread = buildRunnable(0, topics);
-            baseRocketMQConsumerThread.run();
+            this.baseRocketMQConsumerThread = buildRunnable(0, topics);
+            this.baseRocketMQConsumerThread.start();
         }
 
         if(addShutdownHook) {
@@ -261,6 +269,7 @@ public class BaseRocketMQConsumer extends ApplicationObjectSupport implements Ro
 		baseRocketMQConsumerThread.setValueCodecDeserial(codecDeserial);
 		baseRocketMQConsumerThread.setMaxPollRecords(maxPollRecords);
 		baseRocketMQConsumerThread.setWorkThreads(workThreads);
+		baseRocketMQConsumerThread.setWorkQueue(workQueue);
         baseRocketMQConsumerThread.setConsumerGroup(this.consumerGroup);
         baseRocketMQConsumerThread.setAccessKey(accessKey);
         baseRocketMQConsumerThread.setSecretKey(secretKey);
@@ -269,10 +278,15 @@ public class BaseRocketMQConsumer extends ApplicationObjectSupport implements Ro
         baseRocketMQConsumerThread.setTag(tag);
         baseRocketMQConsumerThread.setEnableSsl(enableSsl);
         baseRocketMQConsumerThread.setNamesrvAddr(this.namesrvAddr);
+        baseRocketMQConsumerThread.setEndpoints(this.endpoints);
+        baseRocketMQConsumerThread.setNamespace(namespace);
+        baseRocketMQConsumerThread.setRequestTimeout(requestTimeout);
+        baseRocketMQConsumerThread.setAwaitDuration(awaitDuration);
+        baseRocketMQConsumerThread.setInvisibleDuration(invisibleDuration);
+        baseRocketMQConsumerThread.setAutoAck(autoAck);
         baseRocketMQConsumerThread.setConsumeFromWhere(consumeFromWhere);
         baseRocketMQConsumerThread.setConsumeTimestamp(consumeTimestamp);
         baseRocketMQConsumerThread.setMessageModel(messageModel);
-        baseRocketMQConsumerThread.setConsumeMessageBatchMaxSize(consumeMessageBatchMaxSize == null?maxPollRecords:consumeMessageBatchMaxSize);
         
 		return baseRocketMQConsumerThread;
 	}
@@ -308,6 +322,46 @@ public class BaseRocketMQConsumer extends ApplicationObjectSupport implements Ro
 
     public void setEndpoints(String endpoints) {
         this.endpoints = endpoints;
+    }
+
+    public String getNamespace() {
+        return namespace;
+    }
+
+    public void setNamespace(String namespace) {
+        this.namespace = namespace;
+    }
+
+    public Long getRequestTimeout() {
+        return requestTimeout;
+    }
+
+    public void setRequestTimeout(Long requestTimeout) {
+        this.requestTimeout = requestTimeout;
+    }
+
+    public Long getAwaitDuration() {
+        return awaitDuration;
+    }
+
+    public void setAwaitDuration(Long awaitDuration) {
+        this.awaitDuration = awaitDuration;
+    }
+
+    public Long getInvisibleDuration() {
+        return invisibleDuration;
+    }
+
+    public void setInvisibleDuration(Long invisibleDuration) {
+        this.invisibleDuration = invisibleDuration;
+    }
+
+    public Boolean getAutoAck() {
+        return autoAck;
+    }
+
+    public void setAutoAck(Boolean autoAck) {
+        this.autoAck = autoAck;
     }
 
     public Boolean getEnableSsl() {

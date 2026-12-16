@@ -15,7 +15,12 @@ package org.frameworkset.rocketmq.codec;
  * limitations under the License.
  */
 
-import org.apache.rocketmq.common.message.MessageExt;
+import org.apache.rocketmq.client.apis.message.MessageId;
+import org.apache.rocketmq.client.apis.message.MessageView;
+
+import java.nio.ByteBuffer;
+import java.util.Collection;
+import java.util.Map;
 
 /**
  * <p>Description: </p>
@@ -26,15 +31,42 @@ import org.apache.rocketmq.common.message.MessageExt;
  */
 public class RocketmqMessage<T> {
     private T data;
-    private MessageExt messageExt;
-    
+    private MessageView messageView;
+
     public RocketmqMessage(){
         
     }
 
-    public RocketmqMessage(T data, MessageExt messageExt) {
+    public RocketmqMessage(T data, MessageView messageView) {
         this.data = data;
-        this.messageExt = messageExt;
+        this.messageView = messageView;
+    }
+
+    /**
+     * 读取消息体的字节数组，不改变原始ByteBuffer的position/limit
+     * @param messageView
+     * @return
+     */
+    public static byte[] bodyBytes(MessageView messageView) {
+        if (messageView == null) {
+            return null;
+        }
+        return bodyBytes(messageView.getBody());
+    }
+
+    /**
+     * 读取ByteBuffer中的字节数组，不改变原始ByteBuffer的position/limit
+     * @param body
+     * @return
+     */
+    public static byte[] bodyBytes(ByteBuffer body) {
+        if (body == null) {
+            return null;
+        }
+        ByteBuffer buffer = body.duplicate();
+        byte[] bytes = new byte[buffer.remaining()];
+        buffer.get(bytes);
+        return bytes;
     }
 
     public T getData() {
@@ -45,11 +77,59 @@ public class RocketmqMessage<T> {
         this.data = data;
     }
 
-    public MessageExt getMessageExt() {
-        return messageExt;
+    public MessageView getMessageView() {
+        return messageView;
     }
 
-    public void setMessageExt(MessageExt messageExt) {
-        this.messageExt = messageExt;
+    public void setMessageView(MessageView messageView) {
+        this.messageView = messageView;
+    }
+
+    /**
+     * @deprecated use {@link #getMessageView()} instead
+     */
+    @Deprecated
+    public MessageView getMessageExt() {
+        return messageView;
+    }
+
+    /**
+     * @deprecated use {@link #setMessageView(MessageView)} instead
+     */
+    @Deprecated
+    public void setMessageExt(MessageView messageView) {
+        this.messageView = messageView;
+    }
+
+    public String getTopic() {
+        return messageView != null ? messageView.getTopic() : null;
+    }
+
+    public String getTag() {
+        return messageView != null ? messageView.getTag().orElse(null) : null;
+    }
+
+    public Collection<String> getKeys() {
+        return messageView != null ? messageView.getKeys() : null;
+    }
+
+    public MessageId getMessageId() {
+        return messageView != null ? messageView.getMessageId() : null;
+    }
+
+    public Map<String, String> getProperties() {
+        return messageView != null ? messageView.getProperties() : null;
+    }
+
+    public String getBornHost() {
+        return messageView != null ? messageView.getBornHost() : null;
+    }
+
+    public long getBornTimestamp() {
+        return messageView != null ? messageView.getBornTimestamp() : 0L;
+    }
+
+    public int getDeliveryAttempt() {
+        return messageView != null ? messageView.getDeliveryAttempt() : 0;
     }
 }

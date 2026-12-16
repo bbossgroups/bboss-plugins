@@ -1,7 +1,7 @@
 package org.frameworkset.rocketmq;
 
-import org.apache.rocketmq.client.producer.SendCallback;
-import org.apache.rocketmq.client.producer.SendResult;
+import org.apache.rocketmq.client.apis.producer.SendReceipt;
+import org.frameworkset.rocketmq.SendCallback;
 
 public class TestRocketmqProductorAsynCallback {
 
@@ -13,7 +13,7 @@ public class TestRocketmqProductorAsynCallback {
             try {
                 rocketmqProductor.send("TestTopic", "testKey", "Hello RocketMQ " + i, "A", new SendCallback() {
                     @Override
-                    public void onSuccess(SendResult sendResult) {
+                    public void onSuccess(SendReceipt sendResult) {
                         System.out.printf("%s%n", sendResult);
                     }
 

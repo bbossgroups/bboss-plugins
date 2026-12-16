@@ -25,7 +25,46 @@ sourceSets {
 }
 
 dependencies {
-    api ([group: 'org.apache.rocketmq', name: 'rocketmq-client', version: "${rocketmq_version}", transitive: true]) {
+//    api ([group: 'org.apache.rocketmq', name: 'rocketmq-client', version: "${rocketmq_version}", transitive: true]) {
+//        exclude group: 'com.alibaba.fastjson2', module: 'fastjson2'
+////        exclude group: 'com.alibaba', module: 'fastjson'
+//        exclude group: 'io.opentelemetry', module: 'opentelemetry-*'
+//        exclude group: 'io.opentelemetry', module: 'opentelemetry-exporter-otlp'
+//        exclude group: 'io.opentelemetry', module: 'opentelemetry-exporter-logging-otlp'
+//        exclude group: 'io.opentelemetry', module: 'opentelemetry-exporter-logging'
+//        exclude group: 'io.opentelemetry', module: 'opentelemetry-exporter-prometheus'
+//        exclude group: 'io.opentelemetry', module: 'opentelemetry-sdk'
+//        exclude group: 'org.apache.tomcat', module: 'annotations-api'
+//        exclude group: 'commons-beanutils', module: 'commons-beanutils'
+//        exclude group: 'commons-logging', module: 'commons-logging'
+//
+//
+//    }
+//
+//    api ([group: 'org.apache.rocketmq', name: 'rocketmq-acl', version: "${rocketmq_version}", transitive: true]) {
+//        exclude group: 'com.alibaba.fastjson2', module: 'fastjson2'
+////        exclude group: 'com.alibaba', module: 'fastjson'
+//        exclude group: 'io.opentelemetry', module: 'opentelemetry-*'
+//        exclude group: 'io.opentelemetry', module: 'opentelemetry-exporter-otlp'
+//        exclude group: 'io.opentelemetry', module: 'opentelemetry-exporter-logging-otlp'
+//        exclude group: 'io.opentelemetry', module: 'opentelemetry-exporter-logging'
+//        exclude group: 'io.opentelemetry', module: 'opentelemetry-exporter-prometheus'
+//        exclude group: 'io.opentelemetry', module: 'opentelemetry-sdk'
+//        exclude group: 'org.apache.tomcat', module: 'annotations-api'
+//    }
+//    api ([group: 'org.apache.rocketmq', name: 'rocketmq-client-java-noshade', version: "${rocketmq_version}", transitive: true])
+//    {
+//        exclude group: 'log4j', module: 'log4j'
+//        exclude group: 'org.slf4j', module: 'slf4j-api'
+//        exclude group: 'org.slf4j', module: 'slf4j-log4j12'
+//        exclude group: 'org.slf4j', module: 'jcl-over-slf4j'       
+//        exclude group: 'com.fasterxml.jackson.core', module: 'jackson-databind'
+//        exclude group: 'com.fasterxml.jackson.core', module: 'jackson-annotations'
+//        exclude group: 'com.fasterxml.jackson.core', module: 'jackson-core'
+//    }
+
+    api([group: 'com.bbossgroups', name: 'bboss-core', version: "${PROJ_BBOSS_VERSION}", transitive: true], )
+    api ([group: 'org.apache.rocketmq', name: 'rocketmq-client-java', version: "${rocketmq_version}", transitive: true]) {
         exclude group: 'com.alibaba.fastjson2', module: 'fastjson2'
 //        exclude group: 'com.alibaba', module: 'fastjson'
         exclude group: 'io.opentelemetry', module: 'opentelemetry-*'
@@ -40,30 +79,5 @@ dependencies {
 
 
     }
-
-    api ([group: 'org.apache.rocketmq', name: 'rocketmq-acl', version: "${rocketmq_version}", transitive: true]) {
-        exclude group: 'com.alibaba.fastjson2', module: 'fastjson2'
-//        exclude group: 'com.alibaba', module: 'fastjson'
-        exclude group: 'io.opentelemetry', module: 'opentelemetry-*'
-        exclude group: 'io.opentelemetry', module: 'opentelemetry-exporter-otlp'
-        exclude group: 'io.opentelemetry', module: 'opentelemetry-exporter-logging-otlp'
-        exclude group: 'io.opentelemetry', module: 'opentelemetry-exporter-logging'
-        exclude group: 'io.opentelemetry', module: 'opentelemetry-exporter-prometheus'
-        exclude group: 'io.opentelemetry', module: 'opentelemetry-sdk'
-        exclude group: 'org.apache.tomcat', module: 'annotations-api'
-    }
-//    api ([group: 'org.apache.rocketmq', name: 'rocketmq-client-java-noshade', version: "${rocketmq_version}", transitive: true])
-//    {
-//        exclude group: 'log4j', module: 'log4j'
-//        exclude group: 'org.slf4j', module: 'slf4j-api'
-//        exclude group: 'org.slf4j', module: 'slf4j-log4j12'
-//        exclude group: 'org.slf4j', module: 'jcl-over-slf4j'       
-//        exclude group: 'com.fasterxml.jackson.core', module: 'jackson-databind'
-//        exclude group: 'com.fasterxml.jackson.core', module: 'jackson-annotations'
-//        exclude group: 'com.fasterxml.jackson.core', module: 'jackson-core'
-//    }
-
-    api([group: 'com.bbossgroups', name: 'bboss-core', version: "${PROJ_BBOSS_VERSION}", transitive: true], )
-
-
+//    api("org.apache.rocketmq:rocketmq-client-java:5.2.2")
 }

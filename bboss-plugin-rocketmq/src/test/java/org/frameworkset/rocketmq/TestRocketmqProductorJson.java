@@ -1,6 +1,6 @@
 package org.frameworkset.rocketmq;
 
-import org.apache.rocketmq.client.producer.SendResult;
+import org.apache.rocketmq.client.apis.producer.SendReceipt;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -17,7 +17,7 @@ public class TestRocketmqProductorJson {
                 data.put("name","石宇奇-"+i);
                 data.put("job","羽毛球职业运动员-"+i);
                 data.put("id",i);
-                SendResult sendResult = rocketmqProductor.send("etltopic","key-"+i,data,"json");
+                SendReceipt sendResult = rocketmqProductor.send("etltopic","key-"+i,data,"json");
                
                 /*
                  * There are different ways to send message, if you don't care about the send result,you can use this way

@@ -16,74 +16,44 @@
  */
 package org.frameworkset.rocketmq;
 
-import org.apache.rocketmq.client.consumer.DefaultMQPushConsumer;
-import org.apache.rocketmq.client.consumer.listener.ConsumeConcurrentlyStatus;
-import org.apache.rocketmq.client.consumer.listener.MessageListenerConcurrently;
-import org.apache.rocketmq.client.exception.MQClientException;
-import org.apache.rocketmq.common.consumer.ConsumeFromWhere;
-import org.apache.rocketmq.common.message.MessageExt;
+import org.apache.rocketmq.client.apis.ClientConfiguration;
+import org.apache.rocketmq.client.apis.ClientException;
+import org.apache.rocketmq.client.apis.ClientServiceProvider;
+import org.apache.rocketmq.client.apis.consumer.ConsumeResult;
+import org.apache.rocketmq.client.apis.consumer.FilterExpression;
+import org.apache.rocketmq.client.apis.consumer.PushConsumer;
+
+import java.io.IOException;
+import java.util.Collections;
 
 /**
- * This example shows how to subscribe and consume messages using providing {@link DefaultMQPushConsumer}.
+ * This example shows how to subscribe and consume messages using rocketmq-client-java {@link PushConsumer}.
  */
 public class Consumer {
 
     public static final String CONSUMER_GROUP = "please_rename_unique_group_name";
-    public static final String DEFAULT_NAMESRVADDR = "172.24.176.18:9876";
+    public static final String DEFAULT_ENDPOINTS = "172.24.176.18:8080";
     public static final String TOPIC = "TestTopic";
 
-    public static void main(String[] args) throws MQClientException {
+    public static void main(String[] args) throws ClientException, IOException {
 
-        /*
-         * Instantiate with specified consumer group name.
-         */
-        DefaultMQPushConsumer consumer = new DefaultMQPushConsumer(CONSUMER_GROUP);
-
-        /*
-         * Specify name server addresses.
-         * <p/>
-         *
-         * Alternatively, you may specify name server addresses via exporting environmental variable: NAMESRV_ADDR
-         * <pre>
-         * {@code
-         * consumer.setNamesrvAddr("name-server1-ip:9876;name-server2-ip:9876");
-         * }
-         * </pre>
-         */
-        // Uncomment the following line while debugging, namesrvAddr should be set to your local address
-         consumer.setNamesrvAddr(DEFAULT_NAMESRVADDR);
-        consumer.setPullInterval(10000L);
-//            consumer.setPopBatchNums(maxPollRecords);
-        consumer.setPullBatchSize(20);
-        consumer.setConsumeMessageBatchMaxSize(10);
-        /*
-         * Specify where to start in case the specific consumer group is a brand-new one.
-         */
-        consumer.setConsumeFromWhere(ConsumeFromWhere.CONSUME_FROM_FIRST_OFFSET);
-//        consumer.setConsumeThreadMax(11);
-        /*
-         * Subscribe one more topic to consume.
-         */
-        consumer.subscribe(TOPIC, "*");
-
-        /*
-         *  Register callback to execute on arrival of messages fetched from brokers.
-         */
-        consumer.registerMessageListener((MessageListenerConcurrently) (msg, context) -> {
-            for(MessageExt msgext:msg){
-                String keys = msgext.getKeys();
-                byte[] bytes = msgext.getBody();
-                
-            }
-            System.out.printf("%s Receive New Messages: %s %n", Thread.currentThread().getName(), msg);
-            return ConsumeConcurrentlyStatus.CONSUME_SUCCESS;
-        });
-
-        /*
-         *  Launch the consumer instance.
-         */
-        consumer.start();
+        ClientServiceProvider provider = ClientServiceProvider.loadService();
+        ClientConfiguration clientConfiguration = ClientConfiguration.newBuilder()
+                .setEndpoints(DEFAULT_ENDPOINTS)
+                .enableSsl(false)
+                .build();
+        PushConsumer consumer = provider.newPushConsumerBuilder()
+                .setClientConfiguration(clientConfiguration)
+                .setConsumerGroup(CONSUMER_GROUP)
+                .setSubscriptionExpressions(Collections.singletonMap(TOPIC, FilterExpression.SUB_ALL))
+                .setConsumptionThreadCount(10)
+                .setMessageListener(messageView -> {
+                    System.out.printf("%s Receive New Messages: %s %n", Thread.currentThread().getName(), messageView);
+                    return ConsumeResult.SUCCESS;
+                })
+                .build();
 
         System.out.printf("Consumer Started.%n");
+        // consumer.close(); 不再使用时关闭消费者
     }
 }

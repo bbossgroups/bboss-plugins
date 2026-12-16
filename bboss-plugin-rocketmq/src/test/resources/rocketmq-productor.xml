@@ -18,7 +18,7 @@
               class="org.frameworkset.rocketmq.RocketmqProductor"
               init-method="init"
               f:productGroup="testgroup"
-              f:namesrvAddr="172.24.176.18:9876"
+              f:endpoints="10.13.6.210:8082"
               f:valueCodecSerial="org.frameworkset.rocketmq.codec.StringBytesCodecSerial"
               f:keyCodecSerial="org.frameworkset.rocketmq.codec.StringCodecSerial"
               f:sendDatatoRocketmq="true"

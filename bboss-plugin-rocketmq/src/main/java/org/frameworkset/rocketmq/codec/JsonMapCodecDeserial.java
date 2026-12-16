@@ -16,7 +16,7 @@ package org.frameworkset.rocketmq.codec;
  */
 
 import com.frameworkset.util.SimpleStringUtil;
-import org.apache.rocketmq.common.message.MessageExt;
+import org.apache.rocketmq.client.apis.message.MessageView;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -39,12 +39,12 @@ public class JsonMapCodecDeserial implements CodecDeserial<Map>{
  
 
     @Override
-    public RocketmqMessage<Map> deserial(MessageExt data) {
+    public RocketmqMessage<Map> deserial(MessageView data) {
         RocketmqMessage<Map> rocketmqMessage = new RocketmqMessage<>();
-        rocketmqMessage.setMessageExt(data);
+        rocketmqMessage.setMessageView(data);
         InputStream inputStream = null;
         try {
-            inputStream = new ByteArrayInputStream(data.getBody());
+            inputStream = new ByteArrayInputStream(RocketmqMessage.bodyBytes(data));
             rocketmqMessage.setData(SimpleStringUtil.json2Object(inputStream,Map.class));
             return rocketmqMessage;
         }

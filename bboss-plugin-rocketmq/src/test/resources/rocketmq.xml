@@ -16,40 +16,40 @@
  
     <!--  
     
-    workThreads: 每个接收消息线程会派生workThreads个线程来处理接收到消息
-              f:maxPollRecords="1000"  每次从Rocketmq拉取的消息数量
-              
-   consumeFromWhere：拉取消息的开始位置，取值范围
-            
-    CONSUME_FROM_LAST_OFFSET,
+    workThreads: 批量消费工作线程数，未配置时在消费线程中同步处理
+    workQueue: 工作线程池队列长度，默认100
+    maxPollRecords: 每次从Rocketmq拉取的最大消息数量，同时也是批量消费的批次大小
+    awaitDuration: 长轮询等待时间(毫秒)，默认10000
+    invisibleDuration: 消息ack前的不可见时长(毫秒)，默认60000
+    autoAck: 是否自动ack，默认false为手动ack（批量存储成功后才ack，处理失败不ack等待重新投递）；
+            true时接收消息后立即ack，再提交到工作线程池({workThreads})处理，处理失败可能丢消息
 
-    @Deprecated
-    CONSUME_FROM_LAST_OFFSET_AND_FROM_MIN_WHEN_BOOT_FIRST,
-    @Deprecated
-    CONSUME_FROM_MIN_OFFSET,
-    @Deprecated
-    CONSUME_FROM_MAX_OFFSET,
-    CONSUME_FROM_FIRST_OFFSET,
-    CONSUME_FROM_TIMESTAMP,
-    
+    rocketmq-client-java 注意事项：
+    - endpoints 为 RocketMQ 5.x Proxy 接入点地址，例如 172.24.176.18:8080（不再使用 namesrvAddr）
+    - 消费采用 SimpleConsumer 批量拉取（maxPollRecords）+ack模式：
+      autoAck=false时store成功后才ack，失败消息不ack等待重新投递；
+      autoAck=true时receive后立即ack，再提交workThreads线程池批量处理
+    - consumeFromWhere、messageModel 在 rocketmq-client-java 中不再生效，仅保留配置兼容
     etltopic
     
     f:tag="A"
               f:topic="TestTopic"
     -->
+    <!--              f:tag="A"-->
     <property name="rocketmqconsumer"
               class="org.frameworkset.rocketmq.TestRocketmqConsumer2ndStore" 
               f:consumerPropes="attr:consumerPropes"
-              f:tag="A"
-              f:topic="TestTopic,TestTopic1"
-              f:consumerGroup="etlgroup"
+
+              f:topic="etltopic"
+              f:consumerGroup="etltopic"
               f:accessKey="Rocketmq"
               f:secretKey="12345678"
-              f:namesrvAddr="172.24.176.18:9876"
+              f:endpoints="10.13.6.210:8082"
               f:maxPollRecords="100"  
-              f:consumeMessageBatchMaxSize="50"
               f:consumeFromWhere="CONSUME_FROM_LAST_OFFSET"
               f:workThreads="10"
+              f:workQueue="1000"
+              f:autoAck="false"
               f:keyDeserializer="org.frameworkset.rocketmq.codec.StringCodecDeserial"
               f:valueDeserializer="org.frameworkset.rocketmq.codec.StringCodecDeserial"
     />

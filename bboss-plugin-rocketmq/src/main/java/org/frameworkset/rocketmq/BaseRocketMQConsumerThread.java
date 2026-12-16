@@ -3,23 +3,33 @@ package org.frameworkset.rocketmq;
 
 
 import com.frameworkset.util.SimpleStringUtil;
-import org.apache.rocketmq.acl.common.AclClientRPCHook;
-import org.apache.rocketmq.acl.common.SessionCredentials;
-import org.apache.rocketmq.client.consumer.DefaultMQPushConsumer;
-import org.apache.rocketmq.client.consumer.listener.ConsumeConcurrentlyStatus;
-import org.apache.rocketmq.client.consumer.listener.MessageListenerConcurrently;
-import org.apache.rocketmq.common.consumer.ConsumeFromWhere;
-import org.apache.rocketmq.common.message.MessageExt;
-import org.apache.rocketmq.remoting.protocol.heartbeat.MessageModel;
+import org.apache.rocketmq.client.apis.ClientConfiguration;
+import org.apache.rocketmq.client.apis.ClientConfigurationBuilder;
+import org.apache.rocketmq.client.apis.ClientServiceProvider;
+import org.apache.rocketmq.client.apis.StaticSessionCredentialsProvider;
+import org.apache.rocketmq.client.apis.consumer.FilterExpression;
+import org.apache.rocketmq.client.apis.consumer.FilterExpressionType;
+import org.apache.rocketmq.client.apis.consumer.SimpleConsumer;
+import org.apache.rocketmq.client.apis.consumer.SimpleConsumerBuilder;
+import org.apache.rocketmq.client.apis.message.MessageView;
 import org.frameworkset.rocketmq.codec.CodecDeserial;
 import org.frameworkset.rocketmq.codec.RocketmqMessage;
+import org.frameworkset.util.concurrent.ThreadPoolFactory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.time.Duration;
 import java.util.*;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Future;
 
 public class BaseRocketMQConsumerThread extends Thread {
 	private static final Logger logger = LoggerFactory.getLogger(BaseRocketMQConsumerThread.class);
+    private static final int DEFAULT_RECEIVE_MAX_MESSAGE_NUM = 32;
+    private static final long DEFAULT_AWAIT_DURATION = 10000L;
+    private static final long DEFAULT_INVISIBLE_DURATION = 600000L;
+    private static final long RECEIVE_ERROR_SLEEP_INTERVAL = 1000L;
 
     private String accessKey;
     private String secretKey;
@@ -28,9 +38,35 @@ public class BaseRocketMQConsumerThread extends Thread {
  
 
     /**
-     * namesrv地址
+     * @deprecated rocketmq-client-java需要配置Proxy的endpoints，namesrvAddr仅作为endpoints未配置时的兼容回退
      */
+    @Deprecated
     private String namesrvAddr ;
+
+    /**
+     * rocketmq 5.x Proxy接入点地址，例如：ip1:8080;ip2:8080
+     */
+    private String endpoints;
+    /**
+     * 命名空间
+     */
+    private String namespace;
+    /**
+     * 请求超时时间，单位：毫秒
+     */
+    private Long requestTimeout;
+    /**
+     * 长轮询等待时间，单位：毫秒
+     */
+    private Long awaitDuration = DEFAULT_AWAIT_DURATION;
+    /**
+     * 拉取到的消息在ack前的不可见时长，单位：毫秒；未能ack的消息在超时后会被重新投递
+     */
+    private Long invisibleDuration = DEFAULT_INVISIBLE_DURATION;
+    /**
+     * 是否自动ack，true：消息拉取后立即ack（处理失败时可能丢消息）；false：默认手动ack，批量存储成功后才ack
+     */
+    private Boolean autoAck = false;
     
     
     private String consumeFromWhere;
@@ -45,7 +81,6 @@ public class BaseRocketMQConsumerThread extends Thread {
     private String consumeTimestamp;
     private Boolean enableSsl ;
     private String tag  ;
-//    private Long awaitDuration = 10000l;
 
     private String consumerGroup;
     
@@ -53,7 +88,7 @@ public class BaseRocketMQConsumerThread extends Thread {
 	protected String workThreadname;
 	protected  boolean shutdown ;
 	protected BaseRocketMQConsumer consumer;
-	private DefaultMQPushConsumer defaultMQPushConsumer;
+	private SimpleConsumer simpleConsumer;
 
 
     protected String[] topics;
@@ -61,9 +96,28 @@ public class BaseRocketMQConsumerThread extends Thread {
 
     protected CodecDeserial keyCodecDeserial;
     protected CodecDeserial valueCodecDeserial;
+    /**
+     * 从rocketmq一次性拉取的最大消息数量，同时也是批量消费的批次大小
+     */
 	protected Integer maxPollRecords;
-    protected Integer consumeMessageBatchMaxSize;
-	protected Integer workThreads =20;
+    /**
+     * 批量处理消息的工作线程数，未配置时在消费线程中同步处理
+     */
+	protected Integer workThreads ;
+    /**
+     * 工作线程池队列长度
+     */
+	protected Integer workQueue = 100;
+    /**
+     * 工作线程池队列满时的阻塞等待超时时间，-1表示一直等待
+     */
+	protected long blockedWaitTimeout = -1l;
+    /**
+     * 工作线程池队列满时丢弃日志的告警频率
+     */
+	protected int warnMultsRejects = 500;
+	protected String discardRejectMessage;
+	protected ExecutorService workExecutor;
     /**
      * 队列编号
      */
@@ -74,9 +128,6 @@ public class BaseRocketMQConsumerThread extends Thread {
         this.valueCodecDeserial = valueCodecDeserial;
     }
 
-    public Integer getConsumeMessageBatchMaxSize() {
-        return consumeMessageBatchMaxSize;
-    }
     public CodecDeserial getKeyCodecDeserial() {
         return keyCodecDeserial;
     }
@@ -85,10 +136,6 @@ public class BaseRocketMQConsumerThread extends Thread {
         this.keyCodecDeserial = keyCodecDeserial;
     }
 
-    public void setConsumeMessageBatchMaxSize(Integer consumeMessageBatchMaxSize) {
-        this.consumeMessageBatchMaxSize = consumeMessageBatchMaxSize;
-    }
-   
 	public BaseRocketMQConsumerThread(int partition, BaseRocketMQConsumer consumer, String[] topics, StoreService storeService) {
 		super("RocketmqBatchConsumer-"+topicsStr(topics)+"-p"+partition);
 		workThreadname = this.getName() + "-work";
@@ -132,6 +179,38 @@ public class BaseRocketMQConsumerThread extends Thread {
 	public Integer getWorkThreads() {
 		return workThreads;
 	}
+
+	public void setWorkQueue(Integer workQueue) {
+		this.workQueue = workQueue;
+	}
+
+	public Integer getWorkQueue() {
+		return workQueue;
+	}
+
+	public long getBlockedWaitTimeout() {
+		return blockedWaitTimeout;
+	}
+
+	public void setBlockedWaitTimeout(long blockedWaitTimeout) {
+		this.blockedWaitTimeout = blockedWaitTimeout;
+	}
+
+	public int getWarnMultsRejects() {
+		return warnMultsRejects;
+	}
+
+	public void setWarnMultsRejects(int warnMultsRejects) {
+		this.warnMultsRejects = warnMultsRejects;
+	}
+
+	public String getDiscardRejectMessage() {
+		return discardRejectMessage;
+	}
+
+	public void setDiscardRejectMessage(String discardRejectMessage) {
+		this.discardRejectMessage = discardRejectMessage;
+	}
  
 
 
@@ -154,16 +233,14 @@ public class BaseRocketMQConsumerThread extends Thread {
 			consumerClosed = true;
 		}
 		try {
-			if (this.defaultMQPushConsumer != null) {
-                defaultMQPushConsumer.shutdown();
+			if (this.simpleConsumer != null) {
+                simpleConsumer.close();
 				logger.info("simpleConsumer[{}] closed topic:{}",workThreadname,topics);
 			}
 		}
 		catch (Exception e){
-//			consumerClosed = false;
 			logger.warn("simpleConsumer["+workThreadname+"] closed topic:"+topics,e);
 		}
-
 	}
 
 	public void shutdown(){
@@ -175,6 +252,7 @@ public class BaseRocketMQConsumerThread extends Thread {
 		}
  
 
+
         closeConsumer();
         try {
             this.join();
@@ -183,116 +261,112 @@ public class BaseRocketMQConsumerThread extends Thread {
 		catch (Exception e){
 
 		}
-		 
+		if(workExecutor != null){
+			try {
+				ThreadPoolFactory.shutdownExecutor(workExecutor);
+			}
+			catch (Exception e){
+				logger.warn("",e);
+			}
+		}
+		
 
 	}
+
+	private String resolveEndpoints(){
+		if(SimpleStringUtil.isNotEmpty(endpoints)){
+			return endpoints;
+		}
+		if(SimpleStringUtil.isNotEmpty(namesrvAddr)){
+			logger.warn("rocketmq-client-java requires proxy endpoints (such as ip:8080), namesrvAddr[{}] will be used as endpoints, please configure endpoints instead", namesrvAddr);
+			return namesrvAddr;
+		}
+		throw new RockemqException("endpoints is required for Rocketmq consumer");
+	}
+    
+    private FilterExpression buildFilterExpression(){
+        String _tag = null;
+        if(SimpleStringUtil.isNotEmpty(tag)) {
+            _tag = tag;
+        }
+        else{
+            _tag = "*";
+        }
+        return new FilterExpression(_tag, FilterExpressionType.TAG);
+    }
+
 	private synchronized void buildConsumerAndSubscribe()   {
         if(shutdown)
             return;
  
-        DefaultMQPushConsumer consumer = null;
+        SimpleConsumer consumer = null;
         try {
-            /*
-             * Instantiate with specified consumer group name.
-             */
-            //消费者
-            AclClientRPCHook auth = null;
-            if(SimpleStringUtil.isNotEmpty(accessKey)) {
-                SessionCredentials sessionCredentials = new SessionCredentials(accessKey, secretKey, securityToken);
-                sessionCredentials.setSignature(signature);
-                auth = new AclClientRPCHook(sessionCredentials);
+            String _endpoints = resolveEndpoints();
+            ClientConfigurationBuilder configBuilder = ClientConfiguration.newBuilder();
+            configBuilder.setEndpoints(_endpoints);
+            if(SimpleStringUtil.isNotEmpty(namespace)){
+                configBuilder.setNamespace(namespace);
             }
-            consumer = new DefaultMQPushConsumer(this.consumerGroup,auth);
-            if(enableSsl != null)
-                consumer.setUseTLS(enableSsl);
-            consumer.setConsumeThreadMax(workThreads);
-            consumer.setConsumeThreadMin(workThreads);
-            
-            
-            consumer.setPullBatchSize(maxPollRecords);
-
-            consumer.setConsumeMessageBatchMaxSize(consumeMessageBatchMaxSize);
-
-            /*
-             * Specify name server addresses.
-             * <p/>
-             *
-             * Alternatively, you may specify name server addresses via exporting environmental variable: NAMESRV_ADDR
-             * <pre>
-             * {@code
-             * consumer.setNamesrvAddr("name-server1-ip:9876;name-server2-ip:9876");
-             * }
-             * </pre>
-             */
-            // Uncomment the following line while debugging, namesrvAddr should be set to your local address
-            consumer.setNamesrvAddr(this.getNamesrvAddr());
-            if(messageModel != null){
-                if(messageModel.equals(MessageModel.CLUSTERING.getModeCN())){
-                    consumer.setMessageModel(MessageModel.CLUSTERING);
-                }
-                else if(messageModel.equals(MessageModel.BROADCASTING.getModeCN())){
-                    consumer.setMessageModel(MessageModel.BROADCASTING);
-                }
-                else{
-                    logger.warn("Unsupport MessageModel:{}",messageModel);
-                }
+            if(requestTimeout != null && requestTimeout > 0){
+                configBuilder.setRequestTimeout(Duration.ofMillis(requestTimeout));
             }
-            /*
-             * Specify where to start in case the specific consumer group is a brand-new one.
-             */
-            consumer.setConsumeFromWhere(convertConsumeFromWhere(consumer, consumeFromWhere));
-            String _tag = null;
-            /*
-             * Subscribe one more topic to consume.
-             */
-            if(SimpleStringUtil.isNotEmpty(tag)) {
-                _tag = tag;
-               
+            if(enableSsl != null){
+                configBuilder.enableSsl(enableSsl);
             }
             else{
-                _tag = "*";
+                configBuilder.enableSsl(false);
             }
-            
+            if(SimpleStringUtil.isNotEmpty(accessKey)) {
+                StaticSessionCredentialsProvider credentialsProvider;
+                if(SimpleStringUtil.isNotEmpty(securityToken)){
+                    credentialsProvider = new StaticSessionCredentialsProvider(accessKey, secretKey, securityToken);
+                }
+                else{
+                    credentialsProvider = new StaticSessionCredentialsProvider(accessKey, secretKey);
+                }
+                configBuilder.setCredentialProvider(credentialsProvider);
+            }
+            ClientConfiguration clientConfiguration = configBuilder.build();
+            ClientServiceProvider provider = ClientServiceProvider.loadService();
+            if(workThreads != null && workThreads > 0){
+                int queueSize = workQueue != null && workQueue > 0 ? workQueue : 100;
+                workExecutor = ThreadPoolFactory.buildThreadPool(workThreadname,
+                        discardRejectMessage == null ? "Rocketmq consumer message handle" : discardRejectMessage,
+                        workThreads, queueSize, blockedWaitTimeout, warnMultsRejects, true, false);
+            }
+            FilterExpression filterExpression = buildFilterExpression();
+            Map<String, FilterExpression> subscriptionExpressions = new LinkedHashMap<>();
+            long awaitMs = awaitDuration != null && awaitDuration > 0 ? awaitDuration : DEFAULT_AWAIT_DURATION;
             for(String topic:topics){
                 if(logger.isInfoEnabled()) {
-                    logger.info("Subscribe topic:{},tag:{},messageModel:{},consumeFromWhere:{},namesrvAddr:{}," +
-                                    "consumeMessageBatchMaxSize:{},maxPollRecords:{},workThreads:{},enableSsl:{},consumerGroup:{},accessKey:{}, secretKey:{}, securityToken:{},signature:{}" +
+                    logger.info("Subscribe topic:{},tag:{},endpoints:{},namespace:{},requestTimeout:{},awaitDuration:{},invisibleDuration:{},autoAck:{},consumerGroup:{},maxPollRecords:{},workThreads:{},workQueue:{},enableSsl:{},accessKey:{}, secretKey:{}, securityToken:{},signature:{}" +
                                     ",keyCodecDeserial:{},valueCodecDeserial:{}",
-                            topic, _tag, messageModel, consumeFromWhere, namesrvAddr, consumeMessageBatchMaxSize, maxPollRecords, workThreads, enableSsl, consumerGroup,
+                            topic, filterExpression.getExpression(), _endpoints, namespace, requestTimeout, awaitMs, invisibleDuration, autoAck, consumerGroup, maxPollRecords, workThreads, workQueue, enableSsl,
                             accessKey, "******"/*secretKey*/, securityToken, signature,
                             keyCodecDeserial != null ? keyCodecDeserial.getClass().getCanonicalName() : "",
                             valueCodecDeserial != null ? valueCodecDeserial.getClass().getCanonicalName() : ""
                     );
                 }
-                consumer.subscribe(topic, _tag);
+                subscriptionExpressions.put(topic, filterExpression);
             }
-
-            /*
-             *  Register callback to execute on arrival of messages fetched from brokers.
-             */
-            consumer.registerMessageListener((MessageListenerConcurrently) (msg, context) -> {
-//                System.out.printf("%s Receive New Messages: %s %n", Thread.currentThread().getName(), msg);
-                try {
-                    doHandle(msg);
-                    return ConsumeConcurrentlyStatus.CONSUME_SUCCESS;
-                }
-                catch (RockemqException rockemqException){
-                    logger.error("",rockemqException);
-                    return ConsumeConcurrentlyStatus.RECONSUME_LATER;
-                }
-                
-            });
-           
-            /*
-             *  Launch the consumer instance.
-             */
-            consumer.start();
-            this.defaultMQPushConsumer = consumer;
+            if(SimpleStringUtil.isNotEmpty(consumeFromWhere) && !"CONSUME_FROM_LAST_OFFSET".equals(consumeFromWhere)){
+                logger.warn("rocketmq-client-java SimpleConsumer does not support consumeFromWhere[{}], it will be ignored, please reset offset by rocketmq admin tool if needed", consumeFromWhere);
+            }
+            if(SimpleStringUtil.isNotEmpty(messageModel)){
+                logger.warn("rocketmq-client-java SimpleConsumer does not support messageModel[{}], it will be ignored, please configure message model on subscription group of broker", messageModel);
+            }
+            SimpleConsumerBuilder consumerBuilder = provider.newSimpleConsumerBuilder()
+                    .setClientConfiguration(clientConfiguration)
+                    .setConsumerGroup(consumerGroup)
+                    .setSubscriptionExpressions(subscriptionExpressions)
+                    .setAwaitDuration(Duration.ofMillis(awaitMs));
+            consumer = consumerBuilder.build();
+            this.simpleConsumer = consumer;
         }
         catch (Exception e){
             if(consumer != null){
                 try{
-                    consumer.shutdown();
+                    consumer.close();
                 }
                 catch (Exception ex){
                     
@@ -303,60 +377,135 @@ public class BaseRocketMQConsumerThread extends Thread {
         
        
 	}
-    
-    private ConsumeFromWhere convertConsumeFromWhere(DefaultMQPushConsumer consumer,String consumeFromWhere){
-        if(consumeFromWhere  == null){
-            return null;
-        }
-        if(consumeFromWhere.equals("CONSUME_FROM_LAST_OFFSET")){
-            return ConsumeFromWhere.CONSUME_FROM_LAST_OFFSET;
-        }
-        else if(consumeFromWhere.equals("CONSUME_FROM_LAST_OFFSET_AND_FROM_MIN_WHEN_BOOT_FIRST")){
-            return ConsumeFromWhere.CONSUME_FROM_LAST_OFFSET_AND_FROM_MIN_WHEN_BOOT_FIRST;
-        }
-        else if(consumeFromWhere.equals("CONSUME_FROM_MIN_OFFSET")){
-            return ConsumeFromWhere.CONSUME_FROM_MIN_OFFSET;
-        }
-        else if(consumeFromWhere.equals("CONSUME_FROM_MAX_OFFSET")){
-            return ConsumeFromWhere.CONSUME_FROM_MAX_OFFSET;
-        }
-        else if(consumeFromWhere.equals("CONSUME_FROM_FIRST_OFFSET")){
-            return ConsumeFromWhere.CONSUME_FROM_FIRST_OFFSET;
-        }
-        else if(consumeFromWhere.equals("CONSUME_FROM_TIMESTAMP")){
-            //defaultLitePullConsumer.setConsumeTimestamp("20191024171201");
-            consumer.setConsumeTimestamp(consumeTimestamp);
-            return ConsumeFromWhere.CONSUME_FROM_TIMESTAMP;
-        } 
-        else {
-            logger.warn("Unknown consumeFromWhere: {}",consumeFromWhere);
-        }
-        return null;
-    }
 
 	@Override
 	public void run() {
-        buildConsumerAndSubscribe();
-	}
-	private void doHandle(List<MessageExt>  records){
-		try {
-            List<RocketmqMessage> messages = new ArrayList<>(records.size());
-            for(MessageExt messageExt:records){
-                messages.add(valueCodecDeserial.deserial(messageExt));
+        try {
+            buildConsumerAndSubscribe();
+            if(shutdown){
+                return;
             }
-			storeService.store(messages);             
-		}
-		 
-        catch (RockemqException e) {
+            int receiveMaxMessageNum = maxPollRecords != null && maxPollRecords > 0 ? maxPollRecords : DEFAULT_RECEIVE_MAX_MESSAGE_NUM;
+            long invisibleMs = invisibleDuration != null && invisibleDuration > 0 ? invisibleDuration : DEFAULT_INVISIBLE_DURATION;
+            Duration invisible = Duration.ofMillis(invisibleMs);
+            while(!shutdown){
+                List<MessageView> messageViews;
+                try {
+                    messageViews = simpleConsumer.receive(receiveMaxMessageNum, invisible);
+                }
+                catch (Throwable e){
+                    if(shutdown){
+                        break;
+                    }
+                    logger.error("simpleConsumer[{}] receive message from topic:{} failed", workThreadname, Arrays.toString(topics), e);
+                    sleepQuietly(RECEIVE_ERROR_SLEEP_INTERVAL);
+                    continue;
+                }
+                Future<?> future = null;
+                if(messageViews != null && !messageViews.isEmpty()){
+                    // autoAck=true：接收消息后立即ack（自动ack语义，不等业务处理结果），再提交到工作线程池处理
+                    if(autoAck != null && autoAck){
+                        ackMessages(simpleConsumer, messageViews);
+                    }
+                    try {
+                        future = handleDatas(workExecutor, simpleConsumer, messageViews);
+                    }
+                    catch (Throwable e){
+                        logger.error("handle batch messages from topic:{} failed", Arrays.toString(topics), e);
+                    }
+                }
+                if(shutdown){
+                    if(future != null){
+                        try {
+                            future.get();
+                        }
+                        catch (InterruptedException e){
+                            Thread.currentThread().interrupt();
+                        }
+                        catch (ExecutionException e){
+                            logger.error("handle batch messages from topic:{} failed", Arrays.toString(topics), e.getCause());
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+        catch (Throwable e){
+            if(!shutdown){
+                logger.error("simpleConsumer[{}] start failed, topic:{}", workThreadname, Arrays.toString(topics), e);
+            }
+        }
+        finally {
+            closeConsumer();
+        }
+	}
+
+    /**
+     * 将一次拉取到的消息作为一个批次，提交到工作线程池批量处理，未配置工作线程时在当前线程同步处理；
+     * 手动ack模式下批量存储成功后才对消息执行ack，处理失败的消息不ack，等待不可见时间到期后重新投递
+     */
+    protected Future<?> handleDatas(ExecutorService executor, final SimpleConsumer consumer, final List<MessageView> records){
+        if(executor != null) {
+            return executor.submit(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        doHandle(consumer, records);
+                    }
+                    catch (Throwable e){
+                        logger.error("handle batch messages from topic:{} failed", Arrays.toString(topics), e);
+                    }
+                }
+            });
+        }
+        else{
+            doHandle(consumer, records);
+            return null;
+        }
+    }
+
+    private void doHandle(SimpleConsumer consumer, List<MessageView> records){
+        try {
+            List<RocketmqMessage> messages = new ArrayList<>(records.size());
+            for(MessageView record : records){
+                messages.add(valueCodecDeserial.deserial(record));
+            }
+            storeService.store(messages);
+            // autoAck=true时已在receive后立即ack，这里仅处理autoAck=false的手动ack：批量存储成功后才ack
+            if(autoAck == null || !autoAck){
+                ackMessages(consumer, records);
+            }
+        }
+        catch (RockemqException e){
             throw e;
         }
-		catch (Exception e) {
-			throw new RockemqException(e);
-		} catch (Throwable e) {
+        catch (Exception e){
             throw new RockemqException(e);
-		}
-	}
- 
+        }
+        catch (Throwable e){
+            throw new RockemqException(e);
+        }
+    }
+
+    private void ackMessages(SimpleConsumer consumer, List<MessageView> records){
+        for(MessageView messageView : records){
+            try {
+                consumer.ack(messageView);
+            }
+            catch (Throwable e){
+                logger.error("ack message failed, topic:{}, messageId:{}", messageView.getTopic(), messageView.getMessageId(), e);
+            }
+        }
+    }
+
+    private static void sleepQuietly(long millis){
+        try {
+            Thread.sleep(millis);
+        }
+        catch (InterruptedException e){
+            Thread.currentThread().interrupt();
+        }
+    }
 
     public String getConsumerGroup() {
         return consumerGroup;
@@ -383,6 +532,7 @@ public class BaseRocketMQConsumerThread extends Thread {
     }
  
 
+
     public Boolean getEnableSsl() {
         return enableSsl;
     }
@@ -405,6 +555,54 @@ public class BaseRocketMQConsumerThread extends Thread {
 
     public void setNamesrvAddr(String namesrvAddr) {
         this.namesrvAddr = namesrvAddr;
+    }
+
+    public String getEndpoints() {
+        return endpoints;
+    }
+
+    public void setEndpoints(String endpoints) {
+        this.endpoints = endpoints;
+    }
+
+    public String getNamespace() {
+        return namespace;
+    }
+
+    public void setNamespace(String namespace) {
+        this.namespace = namespace;
+    }
+
+    public Long getRequestTimeout() {
+        return requestTimeout;
+    }
+
+    public void setRequestTimeout(Long requestTimeout) {
+        this.requestTimeout = requestTimeout;
+    }
+
+    public Long getAwaitDuration() {
+        return awaitDuration;
+    }
+
+    public void setAwaitDuration(Long awaitDuration) {
+        this.awaitDuration = awaitDuration;
+    }
+
+    public Long getInvisibleDuration() {
+        return invisibleDuration;
+    }
+
+    public void setInvisibleDuration(Long invisibleDuration) {
+        this.invisibleDuration = invisibleDuration;
+    }
+
+    public Boolean getAutoAck() {
+        return autoAck;
+    }
+
+    public void setAutoAck(Boolean autoAck) {
+        this.autoAck = autoAck;
     }
 
 

@@ -15,7 +15,7 @@ package org.frameworkset.rocketmq.codec;
  * limitations under the License.
  */
 
-import org.apache.rocketmq.common.message.MessageExt;
+import org.apache.rocketmq.client.apis.message.MessageView;
 
 /**
  * <p>Description: </p>
@@ -27,9 +27,8 @@ import org.apache.rocketmq.common.message.MessageExt;
 public class BytesCodecDeserial implements CodecDeserial<byte[]>{
 
     @Override
-    public RocketmqMessage<byte[]> deserial(MessageExt data) {
-        RocketmqMessage<byte[]> rocketmqMessage = new RocketmqMessage<>(data.getBody(),data);
-        
+    public RocketmqMessage<byte[]> deserial(MessageView data) {
+        RocketmqMessage<byte[]> rocketmqMessage = new RocketmqMessage<>(RocketmqMessage.bodyBytes(data), data);
         return rocketmqMessage;
     }
 }

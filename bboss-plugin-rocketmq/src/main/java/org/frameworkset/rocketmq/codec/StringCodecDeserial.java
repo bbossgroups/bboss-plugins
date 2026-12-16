@@ -15,10 +15,10 @@ package org.frameworkset.rocketmq.codec;
  * limitations under the License.
  */
 
-import org.apache.rocketmq.common.message.MessageExt;
+import org.apache.rocketmq.client.apis.message.MessageView;
 import org.frameworkset.rocketmq.RockemqException;
 
-import java.io.UnsupportedEncodingException;
+import java.nio.charset.StandardCharsets;
 
 /**
  * <p>Description: </p>
@@ -29,16 +29,14 @@ import java.io.UnsupportedEncodingException;
  */
 public class StringCodecDeserial implements CodecDeserial<String>{
 
-   
-
     @Override
-    public RocketmqMessage<String> deserial(MessageExt data) {
+    public RocketmqMessage<String> deserial(MessageView data) {
         RocketmqMessage<String> rocketmqMessage = new RocketmqMessage<>();
-        rocketmqMessage.setMessageExt(data);
-
+        rocketmqMessage.setMessageView(data);
         try {
-            rocketmqMessage.setData(new String(data.getBody(),"UTF-8"));
-        } catch (UnsupportedEncodingException e) {
+            byte[] bytes = RocketmqMessage.bodyBytes(data);
+            rocketmqMessage.setData(bytes != null ? new String(bytes, StandardCharsets.UTF_8) : null);
+        } catch (Exception e) {
             throw new RockemqException(e);
         }
         return rocketmqMessage;

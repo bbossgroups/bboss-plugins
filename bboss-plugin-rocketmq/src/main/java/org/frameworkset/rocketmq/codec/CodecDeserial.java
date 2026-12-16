@@ -15,7 +15,7 @@ package org.frameworkset.rocketmq.codec;
  * limitations under the License.
  */
 
-import org.apache.rocketmq.common.message.MessageExt;
+import org.apache.rocketmq.client.apis.message.MessageView;
 
 import java.util.Map;
 
@@ -36,5 +36,5 @@ public interface CodecDeserial<T> {
         // intentionally left blank
     }
 
-    RocketmqMessage<T> deserial(MessageExt data);
+    RocketmqMessage<T> deserial(MessageView data);
 }

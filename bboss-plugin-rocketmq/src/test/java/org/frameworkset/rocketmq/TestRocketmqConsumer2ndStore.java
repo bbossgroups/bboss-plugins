@@ -34,11 +34,11 @@ public class TestRocketmqConsumer2ndStore extends RocketmqConsumer2ndStore<Strin
     public void store(List<RocketmqMessage<String>> messages) throws Exception   {
         for(RocketmqMessage<String> message:messages) {
             String data = message.getData();
-            String key = message.getMessageExt().getKeys();
-            String topic = message.getMessageExt().getTopic();
-            int qid = message.getMessageExt().getQueueId();
-            long offset = message.getMessageExt().getQueueOffset();
-            System.out.println("key=" + key + ",data=" + data + ",topic=" + topic + ",partition=" + qid + ",offset=" + offset);
+            String key = message.getKeys() != null ? String.join(",", message.getKeys()) : null;
+            String topic = message.getTopic();
+            String messageId = message.getMessageId() != null ? message.getMessageId().toString() : null;
+            int deliveryAttempt = message.getDeliveryAttempt();
+            System.out.println("key=" + key + ",data=" + data + ",topic=" + topic + ",messageId=" + messageId + ",deliveryAttempt=" + deliveryAttempt);
         }
     } 
 }
