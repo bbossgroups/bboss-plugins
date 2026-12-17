@@ -377,16 +377,17 @@ public class BaseRocketMQConsumerThread extends Thread {
             FilterExpression filterExpression = buildFilterExpression();
             Map<String, FilterExpression> subscriptionExpressions = new LinkedHashMap<>();
             long awaitMs = awaitDuration != null && awaitDuration > 0 ? awaitDuration : DEFAULT_AWAIT_DURATION;
+			if(logger.isInfoEnabled()) {
+				logger.info("Subscribe topics:{},receiveThreadNums:{},tag:{},endpoints:{},namespace:{},requestTimeout:{},awaitDuration:{},invisibleDuration:{},autoAck:{},consumerGroup:{},maxPollRecords:{},workThreads:{},workQueue:{},enableSsl:{},accessKey:{}, secretKey:{}, securityToken:{},signature:{}" +
+								",keyCodecDeserial:{},valueCodecDeserial:{}",
+						topics, receiveThreadNums,filterExpression.getExpression(), _endpoints, namespace, requestTimeout, awaitMs, invisibleDuration, autoAck, consumerGroup, maxPollRecords, workThreads, workQueue, enableSsl,
+						accessKey, "******"/*secretKey*/, securityToken, signature,
+						keyCodecDeserial != null ? keyCodecDeserial.getClass().getCanonicalName() : "",
+						valueCodecDeserial != null ? valueCodecDeserial.getClass().getCanonicalName() : ""
+				);
+			}
             for(String topic:topics){
-                if(logger.isInfoEnabled()) {
-                    logger.info("Subscribe topic:{},tag:{},endpoints:{},namespace:{},requestTimeout:{},awaitDuration:{},invisibleDuration:{},autoAck:{},consumerGroup:{},maxPollRecords:{},workThreads:{},workQueue:{},enableSsl:{},accessKey:{}, secretKey:{}, securityToken:{},signature:{}" +
-                                    ",keyCodecDeserial:{},valueCodecDeserial:{}",
-                            topic, filterExpression.getExpression(), _endpoints, namespace, requestTimeout, awaitMs, invisibleDuration, autoAck, consumerGroup, maxPollRecords, workThreads, workQueue, enableSsl,
-                            accessKey, "******"/*secretKey*/, securityToken, signature,
-                            keyCodecDeserial != null ? keyCodecDeserial.getClass().getCanonicalName() : "",
-                            valueCodecDeserial != null ? valueCodecDeserial.getClass().getCanonicalName() : ""
-                    );
-                }
+                
                 subscriptionExpressions.put(topic, filterExpression);
             }
             if(SimpleStringUtil.isNotEmpty(consumeFromWhere) && !"CONSUME_FROM_LAST_OFFSET".equals(consumeFromWhere)){

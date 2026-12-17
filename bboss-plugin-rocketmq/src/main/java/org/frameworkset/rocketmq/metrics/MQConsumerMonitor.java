@@ -57,7 +57,7 @@ public class MQConsumerMonitor {
 			long runningMillis = System.currentTimeMillis() - startTimeMillis;
 			double avgTps = runningMillis > 0 ? currentTotal * 1000.0 / runningMillis : 0.0;
 			logger.info(String.format("RocketMQ消费监控: total=%d, interval=%ds, intervalCount=%d, tps=%.2f msg/s, runTime=%s, avgTps=%.2f msg/s",
-					currentTotal, monitorInterval, intervalCount, tps, formatDuration(runningMillis), avgTps));
+					currentTotal, monitorInterval, intervalCount, tps, MetricsUtil.formatDuration(runningMillis), avgTps));
 		}, monitorInterval, monitorInterval, TimeUnit.SECONDS);
 	}
 	
@@ -67,14 +67,7 @@ public class MQConsumerMonitor {
 		}
 	}
 	
-	private String formatDuration(long millis) {
-		long days = millis / (24 * 3600 * 1000L);
-		long hours = millis % (24 * 3600 * 1000L) / (3600 * 1000L);
-		long minutes = millis % (3600 * 1000L) / (60 * 1000L);
-		long seconds = millis % (60 * 1000L) / 1000L;
-		long ms = millis % 1000L;
-		return String.format("%dd %02dh %02dm %02ds %03dms", days, hours, minutes, seconds, ms);
-	}
+	 
 	
 	public long addAndGet(int size){
 		return totalCount.addAndGet(size);
