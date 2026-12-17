@@ -3,6 +3,7 @@ package org.frameworkset.rocketmq;
 import org.frameworkset.rocketmq.codec.BytesCodecDeserial;
 import org.frameworkset.rocketmq.codec.CodecDeserial;
 import org.frameworkset.rocketmq.codec.RocketmqCodecUtil;
+import org.frameworkset.rocketmq.metrics.MQConsumerMonitor;
 import org.frameworkset.spi.support.ApplicationObjectSupport;
 
 import java.util.Map;
@@ -26,7 +27,7 @@ public class BaseRocketMQConsumer extends ApplicationObjectSupport implements Ro
     /**
      * 请求超时时间，单位：毫秒
      */
-    private Long requestTimeout;
+    private Long requestTimeout = 10000L;
     /**
      * 长轮询等待时间，单位：毫秒
      */
@@ -41,7 +42,10 @@ public class BaseRocketMQConsumer extends ApplicationObjectSupport implements Ro
     private Boolean autoAck = false;
     
     private String consumerGroup;
-
+	private long monitorInterval = MQConsumerMonitor.MONITOR_INTERVAL_SECONDS;
+	private boolean enableMonitor = true;
+	
+	
     /**
      * namesrv地址
      */
@@ -73,11 +77,7 @@ public class BaseRocketMQConsumer extends ApplicationObjectSupport implements Ro
     CLUSTERING 
      */
     private String messageModel ;
-    /**
-     * 单位到秒
-     * 20191024171201
-     */
-    private String consumeTimestamp;
+ 
     protected  volatile boolean shutdown ;
     private Object shutdownlock = new Object();
 
@@ -100,6 +100,19 @@ public class BaseRocketMQConsumer extends ApplicationObjectSupport implements Ro
      * 从rocketmq一次性拉取的最大记录数据，同时也是批量消费的批次大小
      */
     protected Integer maxPollRecords;
+	
+	public int getReceiveThreadNums() {
+		return receiveThreadNums;
+	}
+	
+	public void setReceiveThreadNums(int receiveThreadNums) {
+		this.receiveThreadNums = receiveThreadNums;
+	}
+	
+	/**
+	 * 消费线程数，用于提升消息接收并发度
+	 */
+	protected int receiveThreadNums = 3;
 
 
 	protected Integer workThreads ;
@@ -285,9 +298,10 @@ public class BaseRocketMQConsumer extends ApplicationObjectSupport implements Ro
         baseRocketMQConsumerThread.setInvisibleDuration(invisibleDuration);
         baseRocketMQConsumerThread.setAutoAck(autoAck);
         baseRocketMQConsumerThread.setConsumeFromWhere(consumeFromWhere);
-        baseRocketMQConsumerThread.setConsumeTimestamp(consumeTimestamp);
         baseRocketMQConsumerThread.setMessageModel(messageModel);
-        
+		baseRocketMQConsumerThread.setReceiveThreadNums(receiveThreadNums);
+		baseRocketMQConsumerThread.setEnableMonitor(enableMonitor);
+		baseRocketMQConsumerThread.setMonitorInterval(monitorInterval);
 		return baseRocketMQConsumerThread;
 	}
 
@@ -416,19 +430,29 @@ public class BaseRocketMQConsumer extends ApplicationObjectSupport implements Ro
         this.securityToken = securityToken;
     }
 
-    public String getConsumeTimestamp() {
-        return consumeTimestamp;
-    }
-
-    public void setConsumeTimestamp(String consumeTimestamp) {
-        this.consumeTimestamp = consumeTimestamp;
-    }
+ 
 
     public String getMessageModel() {
         return messageModel;
     }
-
-    /**
+	
+	public long getMonitorInterval() {
+		return monitorInterval;
+	}
+	
+	public void setMonitorInterval(long monitorInterval) {
+		this.monitorInterval = monitorInterval;
+	}
+	
+	public boolean isEnableMonitor() {
+		return enableMonitor;
+	}
+	
+	public void setEnableMonitor(boolean enableMonitor) {
+		this.enableMonitor = enableMonitor;
+	}
+	
+	/**
      *
      *
 

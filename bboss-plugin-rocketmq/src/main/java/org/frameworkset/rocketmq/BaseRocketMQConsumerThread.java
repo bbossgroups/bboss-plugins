@@ -14,6 +14,7 @@ import org.apache.rocketmq.client.apis.consumer.SimpleConsumerBuilder;
 import org.apache.rocketmq.client.apis.message.MessageView;
 import org.frameworkset.rocketmq.codec.CodecDeserial;
 import org.frameworkset.rocketmq.codec.RocketmqMessage;
+import org.frameworkset.rocketmq.metrics.MQConsumerMonitor;
 import org.frameworkset.util.concurrent.ThreadPoolFactory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -28,7 +29,7 @@ public class BaseRocketMQConsumerThread extends Thread {
 	private static final Logger logger = LoggerFactory.getLogger(BaseRocketMQConsumerThread.class);
     private static final int DEFAULT_RECEIVE_MAX_MESSAGE_NUM = 32;
     private static final long DEFAULT_AWAIT_DURATION = 10000L;
-    private static final long DEFAULT_INVISIBLE_DURATION = 600000L;
+    private static final long DEFAULT_INVISIBLE_DURATION = 43200000L;
     private static final long RECEIVE_ERROR_SLEEP_INTERVAL = 1000L;
 
     private String accessKey;
@@ -54,7 +55,7 @@ public class BaseRocketMQConsumerThread extends Thread {
     /**
      * 请求超时时间，单位：毫秒
      */
-    private Long requestTimeout;
+    private Long requestTimeout = 10000L;
     /**
      * 长轮询等待时间，单位：毫秒
      */
@@ -74,11 +75,7 @@ public class BaseRocketMQConsumerThread extends Thread {
 
 
     private String messageModel ;
-    /**
-     * 单位到秒
-     * 20191024171201
-     */
-    private String consumeTimestamp;
+ 
     private Boolean enableSsl ;
     private String tag  ;
 
@@ -86,6 +83,7 @@ public class BaseRocketMQConsumerThread extends Thread {
     
 	protected StoreService storeService;
 	protected String workThreadname;
+	protected String receiveThreadname;
 	protected  boolean shutdown ;
 	protected BaseRocketMQConsumer consumer;
 	private SimpleConsumer simpleConsumer;
@@ -112,19 +110,56 @@ public class BaseRocketMQConsumerThread extends Thread {
      * 工作线程池队列满时的阻塞等待超时时间，-1表示一直等待
      */
 	protected long blockedWaitTimeout = -1l;
+	
+	/**
+	 * 消费线程数，用于提升消息接收并发度
+	 */
+	protected int receiveThreadNums = 3;
+	
+	/**
+	 * 消费线程数，用于提升消息接收并发度
+	 */
+	protected List<Thread> receiveThreads;
     /**
      * 工作线程池队列满时丢弃日志的告警频率
      */
 	protected int warnMultsRejects = 500;
 	protected String discardRejectMessage;
 	protected ExecutorService workExecutor;
+	protected MQConsumerMonitor consumerMonitor;
+	private long monitorInterval = MQConsumerMonitor.MONITOR_INTERVAL_SECONDS;
+	private boolean enableMonitor = true;
+	public boolean isEnableMonitor() {
+		return enableMonitor;
+	}
+	
+	public void setEnableMonitor(boolean enableMonitor) {
+		this.enableMonitor = enableMonitor;
+	}
+	
+
     /**
      * 队列编号
      */
 	protected int partition;
- 
-
-    public void setValueCodecDeserial(CodecDeserial valueCodecDeserial) {
+	
+	public void setReceiveThreadNums(int receiveThreadNums) {
+		this.receiveThreadNums = receiveThreadNums;
+	}
+	
+	public void setMonitorInterval(long monitorInterval) {
+		this.monitorInterval = monitorInterval;
+	}
+	
+	public long getMonitorInterval() {
+		return monitorInterval;
+	}
+	
+	public int getReceiveThreadNums() {
+		return receiveThreadNums;
+	}
+	
+	public void setValueCodecDeserial(CodecDeserial valueCodecDeserial) {
         this.valueCodecDeserial = valueCodecDeserial;
     }
 
@@ -139,10 +174,12 @@ public class BaseRocketMQConsumerThread extends Thread {
 	public BaseRocketMQConsumerThread(int partition, BaseRocketMQConsumer consumer, String[] topics, StoreService storeService) {
 		super("RocketmqBatchConsumer-"+topicsStr(topics)+"-p"+partition);
 		workThreadname = this.getName() + "-work";
+		receiveThreadname = this.getName() + "-receive";
 		this.storeService = storeService;
 		this.partition = partition;
 		this.consumer = consumer;
 		this.topics = topics;
+		
 
 
 	}
@@ -269,6 +306,9 @@ public class BaseRocketMQConsumerThread extends Thread {
 				logger.warn("",e);
 			}
 		}
+		if(consumerMonitor != null) {
+			this.consumerMonitor.stop();
+		}
 		
 
 	}
@@ -362,6 +402,10 @@ public class BaseRocketMQConsumerThread extends Thread {
                     .setAwaitDuration(Duration.ofMillis(awaitMs));
             consumer = consumerBuilder.build();
             this.simpleConsumer = consumer;
+			if(enableMonitor) {
+				consumerMonitor = new MQConsumerMonitor(this.getName()+"-monitor", monitorInterval);
+				consumerMonitor.start();
+			}
         }
         catch (Exception e){
             if(consumer != null){
@@ -388,47 +432,75 @@ public class BaseRocketMQConsumerThread extends Thread {
             int receiveMaxMessageNum = maxPollRecords != null && maxPollRecords > 0 ? maxPollRecords : DEFAULT_RECEIVE_MAX_MESSAGE_NUM;
             long invisibleMs = invisibleDuration != null && invisibleDuration > 0 ? invisibleDuration : DEFAULT_INVISIBLE_DURATION;
             Duration invisible = Duration.ofMillis(invisibleMs);
-            while(!shutdown){
-                List<MessageView> messageViews;
-                try {
-                    messageViews = simpleConsumer.receive(receiveMaxMessageNum, invisible);
-                }
-                catch (Throwable e){
-                    if(shutdown){
-                        break;
-                    }
-                    logger.error("simpleConsumer[{}] receive message from topic:{} failed", workThreadname, Arrays.toString(topics), e);
-                    sleepQuietly(RECEIVE_ERROR_SLEEP_INTERVAL);
-                    continue;
-                }
-                Future<?> future = null;
-                if(messageViews != null && !messageViews.isEmpty()){
-                    // autoAck=true：接收消息后立即ack（自动ack语义，不等业务处理结果），再提交到工作线程池处理
-                    if(autoAck != null && autoAck){
-                        ackMessages(simpleConsumer, messageViews);
-                    }
-                    try {
-                        future = handleDatas(workExecutor, simpleConsumer, messageViews);
-                    }
-                    catch (Throwable e){
-                        logger.error("handle batch messages from topic:{} failed", Arrays.toString(topics), e);
-                    }
-                }
-                if(shutdown){
-                    if(future != null){
-                        try {
-                            future.get();
-                        }
-                        catch (InterruptedException e){
-                            Thread.currentThread().interrupt();
-                        }
-                        catch (ExecutionException e){
-                            logger.error("handle batch messages from topic:{} failed", Arrays.toString(topics), e.getCause());
-                        }
-                    }
-                    break;
-                }
-            }
+			Runnable runnable = new Runnable() {
+				@Override
+				public void run() {
+					while(!shutdown){
+						List<MessageView> messageViews;
+						try {
+							messageViews = simpleConsumer.receive(receiveMaxMessageNum, invisible);
+						}
+						catch (Throwable e){
+							if(shutdown){
+								break;
+							}
+							logger.error("simpleConsumer[{}] receive message from topic:{} failed", workThreadname, Arrays.toString(topics), e);
+							sleepQuietly(RECEIVE_ERROR_SLEEP_INTERVAL);
+							continue;
+						}
+						Future<?> future = null;
+						if(messageViews != null && !messageViews.isEmpty()){
+							// autoAck=true：接收消息后立即ack（自动ack语义，不等业务处理结果），再提交到工作线程池处理
+							if(autoAck != null && autoAck){
+								ackMessages(simpleConsumer, messageViews);
+							}
+							try {
+								future = handleDatas(workExecutor, simpleConsumer, messageViews);
+							}
+							catch (Throwable e){
+								logger.error("handle batch messages from topic:{} failed", Arrays.toString(topics), e);
+							}
+						}
+						if(shutdown){
+							if(future != null){
+								try {
+									future.get();
+								}
+								catch (InterruptedException e){
+									Thread.currentThread().interrupt();
+								}
+								catch (ExecutionException e){
+									logger.error("handle batch messages from topic:{} failed", Arrays.toString(topics), e.getCause());
+								}
+							}
+							break;
+						}
+					}
+				}
+			};
+			
+			if(receiveThreadNums > 1) {
+				List<Thread> threads = new ArrayList<Thread>(receiveThreadNums);
+				receiveThreads = threads;
+				for (int i = 0; i < receiveThreadNums; i++) {
+					Thread thread = new Thread(runnable,receiveThreadname + "-" + i);
+					threads.add(thread);
+					thread.start();
+					
+				}
+				for(Thread thread : threads) {
+					try {
+						thread.join();
+					}
+					catch (InterruptedException e) {
+//						Thread.currentThread().interrupt();
+					}
+				}
+			}
+			else{
+				runnable.run();
+			}
+            
         }
         catch (Throwable e){
             if(!shutdown){
@@ -475,6 +547,9 @@ public class BaseRocketMQConsumerThread extends Thread {
             if(autoAck == null || !autoAck){
                 ackMessages(consumer, records);
             }
+			if(consumerMonitor != null){
+				consumerMonitor.addAndGet(messages.size());
+			}
         }
         catch (RockemqException e){
             throw e;
@@ -490,7 +565,7 @@ public class BaseRocketMQConsumerThread extends Thread {
     private void ackMessages(SimpleConsumer consumer, List<MessageView> records){
         for(MessageView messageView : records){
             try {
-                consumer.ack(messageView);
+                consumer.ackAsync(messageView);
             }
             catch (Throwable e){
                 logger.error("ack message failed, topic:{}, messageId:{}", messageView.getTopic(), messageView.getMessageId(), e);
@@ -622,9 +697,7 @@ public class BaseRocketMQConsumerThread extends Thread {
         this.securityToken = securityToken;
     }
 
-    public void setConsumeTimestamp(String consumeTimestamp) {
-        this.consumeTimestamp = consumeTimestamp;
-    }
+ 
 
     public String getMessageModel() {
         return messageModel;

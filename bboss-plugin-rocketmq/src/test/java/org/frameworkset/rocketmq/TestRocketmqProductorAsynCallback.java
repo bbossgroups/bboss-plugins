@@ -1,7 +1,6 @@
 package org.frameworkset.rocketmq;
 
 import org.apache.rocketmq.client.apis.producer.SendReceipt;
-import org.frameworkset.rocketmq.SendCallback;
 
 public class TestRocketmqProductorAsynCallback {
 

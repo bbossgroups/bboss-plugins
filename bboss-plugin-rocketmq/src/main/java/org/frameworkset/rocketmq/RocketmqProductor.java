@@ -195,6 +195,7 @@ public class RocketmqProductor {
                 if(requestTimeout != null && requestTimeout > 0){
                     configBuilder.setRequestTimeout(Duration.ofMillis(requestTimeout));
                 }
+				
                 if(enableSsl != null){
                     configBuilder.enableSsl(enableSsl);
                 }

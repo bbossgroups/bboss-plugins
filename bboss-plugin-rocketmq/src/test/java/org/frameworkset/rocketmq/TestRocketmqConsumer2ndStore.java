@@ -17,8 +17,14 @@ package org.frameworkset.rocketmq;
 
 
 import org.frameworkset.rocketmq.codec.RocketmqMessage;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.List;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * <p>Description: </p>
@@ -29,16 +35,20 @@ import java.util.List;
  * @version 1.0
  */
 public class TestRocketmqConsumer2ndStore extends RocketmqConsumer2ndStore<String>{
-
+    private static final Logger logger = LoggerFactory.getLogger(TestRocketmqConsumer2ndStore.class);
+     
     @Override
     public void store(List<RocketmqMessage<String>> messages) throws Exception   {
+         
         for(RocketmqMessage<String> message:messages) {
             String data = message.getData();
             String key = message.getKeys() != null ? String.join(",", message.getKeys()) : null;
             String topic = message.getTopic();
             String messageId = message.getMessageId() != null ? message.getMessageId().toString() : null;
             int deliveryAttempt = message.getDeliveryAttempt();
-            System.out.println("key=" + key + ",data=" + data + ",topic=" + topic + ",messageId=" + messageId + ",deliveryAttempt=" + deliveryAttempt);
+//            logger.info("key={},data={},topic={},messageId={},deliveryAttempt={}", key, data, topic, messageId, deliveryAttempt);
         }
+		
+		 
     } 
 }

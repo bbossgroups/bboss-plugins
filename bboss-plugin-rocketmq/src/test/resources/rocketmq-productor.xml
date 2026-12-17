@@ -14,11 +14,32 @@
         </propes>
     </property>
    
+    <!--
+        rocketmqproductor 参数说明（对应 RocketmqProductor 的属性及 init() 中的初始化逻辑）：
+        - class：生产者实现类，固定为 org.frameworkset.rocketmq.RocketmqProductor
+        - init-method：初始化方法，容器启动时调用 init() 构建 RocketMQ 5.x Producer
+        - productGroup：生产者组标识，rocketmq-client-java 不再强制要求，仅保留用于兼容配置和日志输出
+        - endpoints：rocketmq 5.x Proxy 接入点地址，格式 ip1:8080;ip2:8080，必填（未配置时会回退使用 namesrvAddr）
+        - requestTimeout：请求超时时间，单位：毫秒（对应 ClientConfiguration.setRequestTimeout）
+        - valueCodecSerial：消息体（body）序列化器实现类，需实现 CodecSerial<byte[]>，未配置时默认使用 StringBytesCodecSerial
+        - keyCodecSerial：消息 key 序列化器实现类，需实现 CodecSerial<String>，未配置时默认使用 StringCodecSerial
+        - sendDatatoRocketmq：是否真正向 RocketMQ 发送消息，false 时不创建生产者并忽略发送
+        - productorPropes：扩展配置参数（通过 attr:productorPropes 引用上方 productorPropes 属性），传给序列化器的 configure 方法
+        其他可选参数（本配置未使用）：
+        - namesrvAddr：@Deprecated，仅当 endpoints 未配置时作为兼容回退
+        - namespace：命名空间
+        - maxAttempts：消息发送最大尝试次数
+        - enableSsl：是否开启 SSL，未配置时默认 false
+        - accessKey / secretKey / securityToken：静态访问凭证（配置 accessKey 后启用）
+        - signature：签名标识
+        f:endpoints="10.13.6.210:8082"
+    -->
     <property name="rocketmqproductor"
               class="org.frameworkset.rocketmq.RocketmqProductor"
               init-method="init"
               f:productGroup="testgroup"
-              f:endpoints="10.13.6.210:8082"
+              f:endpoints="172.24.176.18:18091"
+              f:requestTimeout="10000"
               f:valueCodecSerial="org.frameworkset.rocketmq.codec.StringBytesCodecSerial"
               f:keyCodecSerial="org.frameworkset.rocketmq.codec.StringCodecSerial"
               f:sendDatatoRocketmq="true"
