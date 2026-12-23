@@ -245,14 +245,23 @@ public class RocketmqProductor {
 
 	}
 
-    private Message buildMessage(final String topic, final Object keys, final Object data, String tag){
+    private Message buildMessage(final String topic, final String liteTopic,final Object keys, final Object data, String tag){
         if(provider == null){
             throw new RockemqException("RocketmqProductor has not been initialized");
         }
         byte[] body = valueCodecSerial_.serial(data);
-        MessageBuilder messageBuilder = provider.newMessageBuilder()
-                .setTopic(topic)
-                .setBody(body != null ? body : new byte[0]);
+        MessageBuilder messageBuilder = null;
+		
+		if(liteTopic != null && !liteTopic.equals("")){
+			messageBuilder = provider.newMessageBuilder()
+					.setTopic(topic).setLiteTopic(liteTopic)
+					.setBody(body != null ? body : new byte[0]);
+		}
+		else{
+			messageBuilder = provider.newMessageBuilder()
+					.setTopic(topic)
+					.setBody(body != null ? body : new byte[0]);
+		}
         if(SimpleStringUtil.isNotEmpty(tag)){
             messageBuilder.setTag(tag);
         }
@@ -276,7 +285,7 @@ public class RocketmqProductor {
     /**
      * 异步发送消息，callback为null时等同于oneway发送（忽略发送结果，仅记录发送异常日志）
      */
-    private void doSendAsync(final Message msg, final SendCallback callback){
+    private SendReceipt doSendAsync(final Message msg, final SendCallback callback){
         try {
             CompletableFuture<SendReceipt> future = producer.sendAsync(msg);
             if(callback != null) {
@@ -296,6 +305,7 @@ public class RocketmqProductor {
                     }
                 });
             }
+			return null;
         } catch (Exception e) {
             throw new RockemqException(e);
         }
@@ -311,59 +321,65 @@ public class RocketmqProductor {
         }
     }
 
-    public void send(final String topic,  final Object data ){
-        send(  topic,  null, data, (String)null, (SendCallback)null);
+    public SendReceipt send(final String topic,  final Object data ){
+        return send(  topic,  null, data, (String)null, (SendCallback)null);
     }
-    public void send(final String topic,  final Object data,   SendCallback callback){
-        send(  topic,  null, data, (String)null, callback);
-    }
-
-    public void sendWithTag(final String topic,  final Object data,String tag,   SendCallback callback){
-        send(  topic,  null, data, tag, callback);
+    public SendReceipt send(final String topic,  final Object data,   SendCallback callback){
+        return send(  topic,  null, data, (String)null, callback);
     }
 
-    public void sendWithKeys(final String topic, final Object keys, final Object data,  SendCallback callback){
-        send(  topic,  keys, data, (String)null, callback);
-    }
-    public void sendWithTag(final String topic,  final Object data,String tag ){
-        send(  topic,  null, data, tag, (SendCallback)null);
+    public SendReceipt sendWithTag(final String topic,  final Object data,String tag,   SendCallback callback){
+        return send(  topic,  null, data, tag, callback);
     }
 
-    public void sendWithKeys(final String topic, final Object keys, final Object data ){
-        send(  topic,  keys, data, (String)null, (SendCallback)null);
+    public SendReceipt sendWithKeys(final String topic, final Object keys, final Object data,  SendCallback callback){
+        return send(  topic,  keys, data, (String)null, callback);
+    }
+    public SendReceipt sendWithTag(final String topic,  final Object data,String tag ){
+        return send(  topic,  null, data, tag, (SendCallback)null);
+    }
+
+    public SendReceipt sendWithKeys(final String topic, final Object keys, final Object data ){
+        return send(  topic,  keys, data, (String)null, (SendCallback)null);
     }
 
 
-    public void sendOneway(final String topic, final Object keys, final Object data, String tag){
-        send(  topic,  keys, data, tag, (SendCallback)null);
+    public SendReceipt sendOneway(final String topic, final Object keys, final Object data, String tag){
+        return send(  topic,  keys, data, tag, (SendCallback)null);
     }
 
     public Producer getProducer() {
         return producer;
     }
 
-    public void send(final String topic, final Object keys, final Object data, String tag, SendCallback callback){
+    public SendReceipt send(final String topic, final Object keys, final Object data, String tag, SendCallback callback){
 
+		return send(topic, (String)null, keys, data, tag, callback);
+	}
+	
+	public SendReceipt send(final String topic, final String liteTopic,final Object keys, final Object data, String tag, SendCallback callback){
+		
 		if(sendDatatoRocketmq){
 			if(producer != null) {
-                Message msg = buildMessage(topic, keys, data, tag);
-                doSendAsync(msg, callback);
-            }
-            else {
-                if (logger.isInfoEnabled())
-                    logger.info("Ignore send Data to Rocketmq:sendDatatoRocketmq={} and producer is null", sendDatatoRocketmq);
-            }
+				Message msg = buildMessage(topic, liteTopic,keys, data, tag);
+				return doSendAsync(msg, callback);
+			}
+			else {
+				if (logger.isInfoEnabled())
+					logger.info("Ignore send Data to Rocketmq:sendDatatoRocketmq={} and producer is null", sendDatatoRocketmq);
+			}
 		}
 		else{
 			if(logger.isInfoEnabled())
 				logger.info("Ignore send Data to Rocketmq:sendDatatoRocketmq={} ", sendDatatoRocketmq);
 		}
+		return null;
 	}
-    public void send(Message msg, SendCallback callback){
+    public SendReceipt send(Message msg, SendCallback callback){
 
         if(sendDatatoRocketmq){
             if(producer != null) {
-                doSendAsync(msg, callback);
+                return doSendAsync(msg, callback);
             }
             else {
                 if (logger.isInfoEnabled())
@@ -374,6 +390,7 @@ public class RocketmqProductor {
             if(logger.isInfoEnabled())
                 logger.info("Ignore send Data to Rocketmq:sendDatatoRocketmq={} ", sendDatatoRocketmq);
         }
+        return null;
     }
     public SendReceipt sendSynWithKeys(final String topic, final Object keys, final Object data){
         return send(  topic,  keys,   data, (String)null);
@@ -395,7 +412,7 @@ public class RocketmqProductor {
 
         if(sendDatatoRocketmq){
             if(producer != null) {
-                Message msg = buildMessage(topic, keys, data, tag);
+                Message msg = buildMessage(topic, null,keys, data, tag);
                 return doSendSync(msg);
             }
             else {

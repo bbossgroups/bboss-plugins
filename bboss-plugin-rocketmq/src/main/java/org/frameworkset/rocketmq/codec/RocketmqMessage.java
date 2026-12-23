@@ -15,6 +15,7 @@ package org.frameworkset.rocketmq.codec;
  * limitations under the License.
  */
 
+import org.apache.rocketmq.client.apis.consumer.ConsumeResult;
 import org.apache.rocketmq.client.apis.message.MessageId;
 import org.apache.rocketmq.client.apis.message.MessageView;
 
@@ -32,6 +33,10 @@ import java.util.Map;
 public class RocketmqMessage<T> {
     private T data;
     private MessageView messageView;
+	/**
+	 * 不设置消费结果，即为自动提交ack
+	 */
+	private ConsumeResult consumeResult;
 
     public RocketmqMessage(){
         
@@ -132,4 +137,23 @@ public class RocketmqMessage<T> {
     public int getDeliveryAttempt() {
         return messageView != null ? messageView.getDeliveryAttempt() : 0;
     }
+ 
+	
+	public ConsumeResult getConsumeResult() {
+		return consumeResult;
+	}
+	
+	/**
+	 * 设置消息的消费结果，由框架在 store 批量存储完成后调用 ackMessages 逐条处理：
+	 * <ul>
+	 *     <li>null 或 {@link ConsumeResult#SUCCESS}：视为消费成功，异步提交 ack（ackAsync）</li>
+	 *     <li>{@link ConsumeResult#FAILURE}：不ack，等待消息不可见时长（invisibleDuration）到期后重新投递</li>
+	 *     <li>{@link ConsumeResultSuspend}：限流/延迟消费，调用 changeInvisibleDuration 按 suspendTime 修改不可见时长，到期后重新投递</li>
+	 * </ul>
+	 * 未设置时等同于 SUCCESS；store 批量存储抛出异常时不会执行 ackMessages，整批消息均不ack，等待重新投递。
+	 * @param consumeResult 消费结果，可为 null
+	 */
+	public void setConsumeResult(ConsumeResult consumeResult) {
+		this.consumeResult = consumeResult;
+	}
 }

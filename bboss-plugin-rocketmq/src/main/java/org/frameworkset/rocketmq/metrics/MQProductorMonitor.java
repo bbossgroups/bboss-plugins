@@ -24,6 +24,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
+ * 单主题监控器
  * RocketMQ生产者发送监控：负责发送计数、定时输出发送监控指标以及输出最终监控指标
  *
  * @author biaoping.yin
@@ -44,15 +45,21 @@ public class MQProductorMonitor {
 	private ScheduledExecutorService monitor = null;
 	private String monitorName = "rocketmq-productor-monitor";
 	private long monitorInterval = MONITOR_INTERVAL_SECONDS;
+	private String topic;
 
 	public MQProductorMonitor() {
 	}
 
-	public MQProductorMonitor(String monitorName, long monitorInterval) {
+	public MQProductorMonitor(String monitorName, String topic,long monitorInterval) {
 		this.monitorName = monitorName;
+		this.topic = topic;
 		this.monitorInterval = monitorInterval;
 	}
-
+	
+	public void setTopic(String topic) {
+		this.topic = topic;
+	}
+	
 	public void start() {
 		startNanos = System.nanoTime();
 		lastMonitorNanos = startNanos;
@@ -95,7 +102,8 @@ public class MQProductorMonitor {
 			long finished = nowSuccess + nowFail;
 			double intervalTps = intervalMillis > 0 ? intervalSubmit * 1000.0 / intervalMillis : 0.0;
 			double avgTps = totalElapsedMillis > 0 ? finished * 1000.0 / totalElapsedMillis : 0.0;
-			logger.info(String.format("RocketMQ发送监控: runTime=%s, submit=%d, success=%d, fail=%d, totalSubmit=%d, totalSuccess=%d, totalFail=%d, pending=%d, intervalTps=%.2f msg/s, avgTps=%.2f msg/s",
+			logger.info(String.format("RocketMQ发送监控: topic=%s, runTime=%s, submit=%d, success=%d, fail=%d, totalSubmit=%d, totalSuccess=%d, totalFail=%d, pending=%d, intervalTps=%.2f msg/s, avgTps=%.2f msg/s",
+					topic,
 					MetricsUtil.formatDuration(totalElapsedMillis), intervalSubmit, intervalSuccess, intervalFail,
 					nowSubmit, nowSuccess, nowFail, nowSubmit - finished, intervalTps, avgTps));
 		} catch (Exception e) {
@@ -114,7 +122,8 @@ public class MQProductorMonitor {
 		long finishedCount = success + fail;
 		long pending = totalSubmit - finishedCount;
 		double sendTps = totalElapsedMillis > 0 ? finishedCount * 1000.0 / totalElapsedMillis : 0.0;
-		logger.info(String.format("RocketMQ消息发送完成: runTime=%s, submitCount=%d, finishedCount=%d, pending=%d, submitEqualsFinished=%s, success=%d, fail=%d, avgCost=%.4f ms/msg, sendTps=%.2f msg/s",
+		logger.info(String.format("RocketMQ消息发送完成: topic=%s, runTime=%s, submitCount=%d, finishedCount=%d, pending=%d, submitEqualsFinished=%s, success=%d, fail=%d, avgCost=%.4f ms/msg, sendTps=%.2f msg/s",
+				topic,
 				MetricsUtil.formatDuration(totalElapsedMillis),totalSubmit, finishedCount, pending, totalSubmit == finishedCount, success, fail, 
 				finishedCount > 0 ? totalElapsedMillis * 1.0 / finishedCount : 0.0, sendTps));
 	}

@@ -3,14 +3,8 @@ package org.frameworkset.rocketmq;
 
 
 import com.frameworkset.util.SimpleStringUtil;
-import org.apache.rocketmq.client.apis.ClientConfiguration;
-import org.apache.rocketmq.client.apis.ClientConfigurationBuilder;
-import org.apache.rocketmq.client.apis.ClientServiceProvider;
-import org.apache.rocketmq.client.apis.StaticSessionCredentialsProvider;
-import org.apache.rocketmq.client.apis.consumer.FilterExpression;
-import org.apache.rocketmq.client.apis.consumer.FilterExpressionType;
-import org.apache.rocketmq.client.apis.consumer.SimpleConsumer;
-import org.apache.rocketmq.client.apis.consumer.SimpleConsumerBuilder;
+import org.apache.rocketmq.client.apis.*;
+import org.apache.rocketmq.client.apis.consumer.*;
 import org.apache.rocketmq.client.apis.message.MessageView;
 import org.frameworkset.rocketmq.codec.CodecDeserial;
 import org.frameworkset.rocketmq.codec.RocketmqMessage;
@@ -64,17 +58,10 @@ public class BaseRocketMQConsumerThread extends Thread {
      * 拉取到的消息在ack前的不可见时长，单位：毫秒；未能ack的消息在超时后会被重新投递
      */
     private Long invisibleDuration = DEFAULT_INVISIBLE_DURATION;
-    /**
-     * 是否自动ack，true：消息拉取后立即ack（处理失败时可能丢消息）；false：默认手动ack，批量存储成功后才ack
-     */
-    private Boolean autoAck = false;
     
     
-    private String consumeFromWhere;
 
 
-
-    private String messageModel ;
  
     private Boolean enableSsl ;
     private String tag  ;
@@ -86,13 +73,19 @@ public class BaseRocketMQConsumerThread extends Thread {
 	protected String receiveThreadname;
 	protected  boolean shutdown ;
 	protected BaseRocketMQConsumer consumer;
-	private SimpleConsumer simpleConsumer;
+	private RocketMQConsumer rocketMQConsumer;
 
 
+	private String topicsStr;
     protected String[] topics;
+	
 
-
-    protected CodecDeserial keyCodecDeserial;
+	private String liteTopicStr;
+	
+	protected String[] liteTopics;
+	
+	
+	protected CodecDeserial keyCodecDeserial;
     protected CodecDeserial valueCodecDeserial;
     /**
      * 从rocketmq一次性拉取的最大消息数量，同时也是批量消费的批次大小
@@ -184,13 +177,7 @@ public class BaseRocketMQConsumerThread extends Thread {
 
 	}
 
-    public String getConsumeFromWhere() {
-        return consumeFromWhere;
-    }
 
-    public void setConsumeFromWhere(String consumeFromWhere) {
-        this.consumeFromWhere = consumeFromWhere;
-    }
 
     private static String topicsStr(String[] topics){
 		StringBuilder builder = new StringBuilder();
@@ -270,13 +257,13 @@ public class BaseRocketMQConsumerThread extends Thread {
 			consumerClosed = true;
 		}
 		try {
-			if (this.simpleConsumer != null) {
-                simpleConsumer.close();
-				logger.info("simpleConsumer[{}] closed topic:{}",workThreadname,topics);
+			if (this.rocketMQConsumer != null) {
+				rocketMQConsumer.close();
+				logger.info("Consumer[{}] closed topic:{},liteTopics:{}",workThreadname,topics,liteTopics);
 			}
 		}
 		catch (Exception e){
-			logger.warn("simpleConsumer["+workThreadname+"] closed topic:"+topics,e);
+			logger.warn("Consumer["+workThreadname+"] closed topic:"+topics+",liteTopics:"+liteTopics,e);
 		}
 	}
 
@@ -334,12 +321,12 @@ public class BaseRocketMQConsumerThread extends Thread {
         }
         return new FilterExpression(_tag, FilterExpressionType.TAG);
     }
-
+	 
 	private synchronized void buildConsumerAndSubscribe()   {
         if(shutdown)
             return;
  
-        SimpleConsumer consumer = null;
+       
         try {
             String _endpoints = resolveEndpoints();
             ClientConfigurationBuilder configBuilder = ClientConfiguration.newBuilder();
@@ -374,49 +361,64 @@ public class BaseRocketMQConsumerThread extends Thread {
                         discardRejectMessage == null ? "Rocketmq consumer message handle" : discardRejectMessage,
                         workThreads, queueSize, blockedWaitTimeout, warnMultsRejects, true, false);
             }
-            FilterExpression filterExpression = buildFilterExpression();
-            Map<String, FilterExpression> subscriptionExpressions = new LinkedHashMap<>();
-            long awaitMs = awaitDuration != null && awaitDuration > 0 ? awaitDuration : DEFAULT_AWAIT_DURATION;
-			if(logger.isInfoEnabled()) {
-				logger.info("Subscribe topics:{},receiveThreadNums:{},tag:{},endpoints:{},namespace:{},requestTimeout:{},awaitDuration:{},invisibleDuration:{},autoAck:{},consumerGroup:{},maxPollRecords:{},workThreads:{},workQueue:{},enableSsl:{},accessKey:{}, secretKey:{}, securityToken:{},signature:{}" +
-								",keyCodecDeserial:{},valueCodecDeserial:{}",
-						topics, receiveThreadNums,filterExpression.getExpression(), _endpoints, namespace, requestTimeout, awaitMs, invisibleDuration, autoAck, consumerGroup, maxPollRecords, workThreads, workQueue, enableSsl,
-						accessKey, "******"/*secretKey*/, securityToken, signature,
-						keyCodecDeserial != null ? keyCodecDeserial.getClass().getCanonicalName() : "",
-						valueCodecDeserial != null ? valueCodecDeserial.getClass().getCanonicalName() : ""
-				);
+			long awaitMs = awaitDuration != null && awaitDuration > 0 ? awaitDuration : DEFAULT_AWAIT_DURATION;
+			if(this.liteTopics != null && this.liteTopics.length > 0) {
+				LiteSimpleConsumerBuilder liteSimpleConsumerBuilder = provider.newLiteSimpleConsumerBuilder()
+						.setClientConfiguration(clientConfiguration)
+						.setConsumerGroup(consumerGroup)
+						.bindTopic(topics[0])
+						.setAwaitDuration(Duration.ofMillis(awaitMs));
+				LiteSimpleConsumer consumer = liteSimpleConsumerBuilder.build();
+				for(String liteTopic:liteTopics){
+					consumer.subscribeLite(liteTopic);
+				}
+				this.rocketMQConsumer = new RocketMQLiteTopicSimpleConsumer(consumer);
+				
 			}
-            for(String topic:topics){
-                
-                subscriptionExpressions.put(topic, filterExpression);
-            }
-            if(SimpleStringUtil.isNotEmpty(consumeFromWhere) && !"CONSUME_FROM_LAST_OFFSET".equals(consumeFromWhere)){
-                logger.warn("rocketmq-client-java SimpleConsumer does not support consumeFromWhere[{}], it will be ignored, please reset offset by rocketmq admin tool if needed", consumeFromWhere);
-            }
-            if(SimpleStringUtil.isNotEmpty(messageModel)){
-                logger.warn("rocketmq-client-java SimpleConsumer does not support messageModel[{}], it will be ignored, please configure message model on subscription group of broker", messageModel);
-            }
-            SimpleConsumerBuilder consumerBuilder = provider.newSimpleConsumerBuilder()
-                    .setClientConfiguration(clientConfiguration)
-                    .setConsumerGroup(consumerGroup)
-                    .setSubscriptionExpressions(subscriptionExpressions)
-                    .setAwaitDuration(Duration.ofMillis(awaitMs));
-            consumer = consumerBuilder.build();
-            this.simpleConsumer = consumer;
+			else{
+				FilterExpression filterExpression = buildFilterExpression();
+				Map<String, FilterExpression> subscriptionExpressions = new LinkedHashMap<>();
+				
+				if(logger.isInfoEnabled()) {
+					logger.info("Subscribe topics:{},receiveThreadNums:{},tag:{},endpoints:{},namespace:{},requestTimeout:{},awaitDuration:{},invisibleDuration:{},consumerGroup:{},maxPollRecords:{},workThreads:{},workQueue:{},enableSsl:{},accessKey:{}, secretKey:{}, securityToken:{},signature:{}" +
+									",keyCodecDeserial:{},valueCodecDeserial:{}",
+							topics, receiveThreadNums,filterExpression.getExpression(), _endpoints, namespace, requestTimeout, awaitMs, invisibleDuration, consumerGroup, maxPollRecords, workThreads, workQueue, enableSsl,
+							accessKey, "******"/*secretKey*/, securityToken, signature,
+							keyCodecDeserial != null ? keyCodecDeserial.getClass().getCanonicalName() : "",
+							valueCodecDeserial != null ? valueCodecDeserial.getClass().getCanonicalName() : ""
+					);
+				}
+				for(String topic:topics){
+					
+					subscriptionExpressions.put(topic, filterExpression);
+				}
+				SimpleConsumerBuilder consumerBuilder = provider.newSimpleConsumerBuilder()
+						.setClientConfiguration(clientConfiguration)
+						.setConsumerGroup(consumerGroup)
+						.setSubscriptionExpressions(subscriptionExpressions)
+						.setAwaitDuration(Duration.ofMillis(awaitMs));
+				SimpleConsumer consumer = consumerBuilder.build();
+				this.rocketMQConsumer = new RocketMQSimpleConsumer(consumer);
+			}
+			
+			
 			if(enableMonitor) {
-				consumerMonitor = new MQConsumerMonitor(this.getName()+"-monitor", monitorInterval);
+				consumerMonitor = new MQConsumerMonitor(this.getName()+"-monitor", monitorInterval, topicsStr,liteTopicStr);
 				consumerMonitor.start();
 			}
         }
         catch (Exception e){
-            if(consumer != null){
+            if(rocketMQConsumer != null){
                 try{
-                    consumer.close();
+					rocketMQConsumer.close();
                 }
                 catch (Exception ex){
                     
                 }
             }
+			if(workExecutor != null){
+				ThreadPoolFactory.shutdownExecutor(workExecutor);
+			}
             throw new RockemqException(e);
         }
         
@@ -439,7 +441,7 @@ public class BaseRocketMQConsumerThread extends Thread {
 					while(!shutdown){
 						List<MessageView> messageViews;
 						try {
-							messageViews = simpleConsumer.receive(receiveMaxMessageNum, invisible);
+							messageViews = rocketMQConsumer.receive(receiveMaxMessageNum, invisible);
 						}
 						catch (Throwable e){
 							if(shutdown){
@@ -451,12 +453,8 @@ public class BaseRocketMQConsumerThread extends Thread {
 						}
 						Future<?> future = null;
 						if(messageViews != null && !messageViews.isEmpty()){
-							// autoAck=true：接收消息后立即ack（自动ack语义，不等业务处理结果），再提交到工作线程池处理
-							if(autoAck != null && autoAck){
-								ackMessages(simpleConsumer, messageViews);
-							}
 							try {
-								future = handleDatas(workExecutor, simpleConsumer, messageViews);
+								future = handleDatas(workExecutor, rocketMQConsumer, messageViews);
 							}
 							catch (Throwable e){
 								logger.error("handle batch messages from topic:{} failed", Arrays.toString(topics), e);
@@ -517,7 +515,7 @@ public class BaseRocketMQConsumerThread extends Thread {
      * 将一次拉取到的消息作为一个批次，提交到工作线程池批量处理，未配置工作线程时在当前线程同步处理；
      * 手动ack模式下批量存储成功后才对消息执行ack，处理失败的消息不ack，等待不可见时间到期后重新投递
      */
-    protected Future<?> handleDatas(ExecutorService executor, final SimpleConsumer consumer, final List<MessageView> records){
+    protected Future<?> handleDatas(ExecutorService executor, final RocketMQConsumer consumer, final List<MessageView> records){
         if(executor != null) {
             return executor.submit(new Runnable() {
                 @Override
@@ -537,17 +535,16 @@ public class BaseRocketMQConsumerThread extends Thread {
         }
     }
 
-    private void doHandle(SimpleConsumer consumer, List<MessageView> records){
+    private void doHandle(RocketMQConsumer consumer, List<MessageView> records){
         try {
             List<RocketmqMessage> messages = new ArrayList<>(records.size());
             for(MessageView record : records){
                 messages.add(valueCodecDeserial.deserial(record));
             }
             storeService.store(messages);
-            // autoAck=true时已在receive后立即ack，这里仅处理autoAck=false的手动ack：批量存储成功后才ack
-            if(autoAck == null || !autoAck){
-                ackMessages(consumer, records);
-            }
+            // 批量存储成功后统一处理消息ack：ConsumeResult 为 null/SUCCESS 时提交ack，FAILURE 不ack，Suspend 延迟重投
+			ackMessages(consumer, messages);
+            
 			if(consumerMonitor != null){
 				consumerMonitor.addAndGet(messages.size());
 			}
@@ -563,13 +560,36 @@ public class BaseRocketMQConsumerThread extends Thread {
         }
     }
 
-    private void ackMessages(SimpleConsumer consumer, List<MessageView> records){
-        for(MessageView messageView : records){
+    private void ackMessages(RocketMQConsumer consumer, List<RocketmqMessage> messages){
+        for(RocketmqMessage message : messages){
             try {
-                consumer.ackAsync(messageView);
+				MessageView messageView = message.getMessageView();
+				ConsumeResult consumeResult = message.getConsumeResult();
+				if(consumeResult == null || consumeResult == ConsumeResult.SUCCESS) {
+					
+					consumer.ackAsync(messageView);
+				}
+				else if(consumeResult == ConsumeResult.FAILURE){
+					
+					/**
+					 * 不进行处理等待不可见时间到期后重新投递
+					 */
+				}
+				else  if(consumeResult instanceof ConsumeResultSuspend){ //限流，推迟发送
+					
+					ConsumeResultSuspend consumeResultSuspend = (ConsumeResultSuspend)consumeResult;
+					/** 消费失败后消息的不可见时长，到期后重新投递 */
+					  Duration suspendTime = consumeResultSuspend.getSuspendTime();
+					/*  改不可见时长后等待重投 */
+					try {
+						consumer.changeInvisibleDuration(messageView, suspendTime);
+					} catch (Exception e) {
+						logger.warn("LiteTopic 设置重投不可见时长失败, msgId={}: {}", messageView.getMessageId(), e.getMessage());
+					}
+				}
             }
             catch (Throwable e){
-                logger.error("ack message failed, topic:{}, messageId:{}", messageView.getTopic(), messageView.getMessageId(), e);
+                logger.error("ack message failed, topic:{}, messageId:{}", message.getTopic(), message.getMessageId(), e);
             }
         }
     }
@@ -673,14 +693,6 @@ public class BaseRocketMQConsumerThread extends Thread {
         this.invisibleDuration = invisibleDuration;
     }
 
-    public Boolean getAutoAck() {
-        return autoAck;
-    }
-
-    public void setAutoAck(Boolean autoAck) {
-        this.autoAck = autoAck;
-    }
-
 
     public String[] getTopics() {
         return topics;
@@ -700,11 +712,29 @@ public class BaseRocketMQConsumerThread extends Thread {
 
  
 
-    public String getMessageModel() {
-        return messageModel;
-    }
-
-    public void setMessageModel(String messageModel) {
-        this.messageModel = messageModel;
-    }
+  
+	
+	public String[] getLiteTopics() {
+		return liteTopics;
+	}
+	
+	public void setLiteTopics(String[] liteTopics) {
+		this.liteTopics = liteTopics;
+	}
+	
+	public String getTopicsStr() {
+		return topicsStr;
+	}
+	
+	public void setTopicsStr(String topicsStr) {
+		this.topicsStr = topicsStr;
+	}
+	
+	public String getLiteTopicStr() {
+		return liteTopicStr;
+	}
+	
+	public void setLiteTopicStr(String liteTopicStr) {
+		this.liteTopicStr = liteTopicStr;
+	}
 }

@@ -38,9 +38,13 @@ public class MQConsumerMonitor {
 	private  ScheduledExecutorService monitor = null;
 	private String monitorName = "rocketmq-consumer-monitor";
 	private long monitorInterval = MONITOR_INTERVAL_SECONDS;
-	public MQConsumerMonitor(String monitorName, long monitorInterval) {
+	private String topic;
+	private String liteTopic;
+	public MQConsumerMonitor(String monitorName, long monitorInterval,String topic,String liteTopic) {
 		this.monitorName = monitorName;
 		this.monitorInterval = monitorInterval;
+		this.topic = topic;
+		this.liteTopic = liteTopic;
 	}
 	public void start() {
 		monitor = Executors.newSingleThreadScheduledExecutor(r -> {
@@ -56,8 +60,15 @@ public class MQConsumerMonitor {
 			double tps = intervalCount * 1.0 / monitorInterval;
 			long runningMillis = System.currentTimeMillis() - startTimeMillis;
 			double avgTps = runningMillis > 0 ? currentTotal * 1000.0 / runningMillis : 0.0;
-			logger.info(String.format("RocketMQ消费监控: total=%d, interval=%ds, intervalCount=%d, tps=%.2f msg/s, runTime=%s, avgTps=%.2f msg/s",
-					currentTotal, monitorInterval, intervalCount, tps, MetricsUtil.formatDuration(runningMillis), avgTps));
+			if(liteTopic == null) {
+				logger.info(String.format("RocketMQ消费监控: topic=%s, total=%d, interval=%ds, intervalCount=%d, tps=%.2f msg/s, runTime=%s, avgTps=%.2f msg/s",
+						topic, currentTotal, monitorInterval, intervalCount, tps, MetricsUtil.formatDuration(runningMillis), avgTps));
+			}
+			else{
+				logger.info(String.format("RocketMQ消费监控: topic=%s, liteTopic=%s, total=%d, interval=%ds, intervalCount=%d, tps=%.2f msg/s, runTime=%s, avgTps=%.2f msg/s",
+						topic, liteTopic, currentTotal, monitorInterval, intervalCount, tps, MetricsUtil.formatDuration(runningMillis), avgTps));
+			}
+					
 		}, monitorInterval, monitorInterval, TimeUnit.SECONDS);
 	}
 	

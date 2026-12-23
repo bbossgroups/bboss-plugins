@@ -12,6 +12,7 @@ import java.util.Map;
 public class BaseRocketMQConsumer extends ApplicationObjectSupport implements RocketMQListener {
 	protected BaseRocketMQConsumerThread baseRocketMQConsumerThread;
 	protected String topic;
+	protected String liteTopics;
 
     protected String accessKey;
     protected String secretKey;
@@ -36,11 +37,6 @@ public class BaseRocketMQConsumer extends ApplicationObjectSupport implements Ro
      * 拉取到的消息在ack前的不可见时长，单位：毫秒
      */
     private Long invisibleDuration;
-    /**
-     * 是否自动ack，true：消息拉取后立即ack；false：默认手动ack，批量存储成功后才ack
-     */
-    private Boolean autoAck = false;
-    
     private String consumerGroup;
 	private long monitorInterval = MQConsumerMonitor.MONITOR_INTERVAL_SECONDS;
 	private boolean enableMonitor = true;
@@ -52,31 +48,7 @@ public class BaseRocketMQConsumer extends ApplicationObjectSupport implements Ro
     private String namesrvAddr ;
 
 
-    /**
-     * CONSUME_FROM_LAST_OFFSET,
-     *
-     *     @Deprecated
-     *     CONSUME_FROM_LAST_OFFSET_AND_FROM_MIN_WHEN_BOOT_FIRST,
-     *     @Deprecated
-     *     CONSUME_FROM_MIN_OFFSET,
-     *     @Deprecated
-     *     CONSUME_FROM_MAX_OFFSET,
-     *     CONSUME_FROM_FIRST_OFFSET,
-     *     CONSUME_FROM_TIMESTAMP,
-     */
-    private String consumeFromWhere;
-
-
-    /**
-     *      
-     *
-
-    BROADCASTING 
-     
-
-    CLUSTERING 
-     */
-    private String messageModel ;
+  
  
     protected  volatile boolean shutdown ;
     private Object shutdownlock = new Object();
@@ -196,26 +168,6 @@ public class BaseRocketMQConsumer extends ApplicationObjectSupport implements Ro
         this.namesrvAddr = namesrvAddr;
     }
 
-    public String getConsumeFromWhere() {
-        return consumeFromWhere;
-    }
-
-    /**
-     * CONSUME_FROM_LAST_OFFSET,
-     *
-     *     @Deprecated
-     *     CONSUME_FROM_LAST_OFFSET_AND_FROM_MIN_WHEN_BOOT_FIRST,
-     *     @Deprecated
-     *     CONSUME_FROM_MIN_OFFSET,
-     *     @Deprecated
-     *     CONSUME_FROM_MAX_OFFSET,
-     *     CONSUME_FROM_FIRST_OFFSET,
-     *     CONSUME_FROM_TIMESTAMP,
-     */
-    public void setConsumeFromWhere(String consumeFromWhere) {
-        this.consumeFromWhere = consumeFromWhere;
-    }
-
     public void shutdown(){
 		synchronized (shutdownlock) {
 			if(shutdown)
@@ -247,6 +199,7 @@ public class BaseRocketMQConsumer extends ApplicationObjectSupport implements Ro
 
     public void run(boolean addShutdownHook){
         final String[] topics = topic.split("\\,"); 
+		
         synchronized (lock) {
             this.baseRocketMQConsumerThread = buildRunnable(0, topics);
             this.baseRocketMQConsumerThread.start();
@@ -270,8 +223,8 @@ public class BaseRocketMQConsumer extends ApplicationObjectSupport implements Ro
 	}
 	
      
-	protected BaseRocketMQConsumerThread buildRunnable(int partition, String[] topic){
-		BaseRocketMQConsumerThread baseRocketMQConsumerThread = new BaseRocketMQConsumerThread(partition,this,topic,storeService);
+	protected BaseRocketMQConsumerThread buildRunnable(int partition, String[] topics){
+		BaseRocketMQConsumerThread baseRocketMQConsumerThread = new BaseRocketMQConsumerThread(partition,this,topics,storeService);
 		if(keyDeserializer != null) {
             baseRocketMQConsumerThread.setKeyCodecDeserial(RocketmqCodecUtil.convertCodecDeserial(keyDeserializer, true,consumerPropes));
         }
@@ -296,12 +249,15 @@ public class BaseRocketMQConsumer extends ApplicationObjectSupport implements Ro
         baseRocketMQConsumerThread.setRequestTimeout(requestTimeout);
         baseRocketMQConsumerThread.setAwaitDuration(awaitDuration);
         baseRocketMQConsumerThread.setInvisibleDuration(invisibleDuration);
-        baseRocketMQConsumerThread.setAutoAck(autoAck);
-        baseRocketMQConsumerThread.setConsumeFromWhere(consumeFromWhere);
-        baseRocketMQConsumerThread.setMessageModel(messageModel);
 		baseRocketMQConsumerThread.setReceiveThreadNums(receiveThreadNums);
 		baseRocketMQConsumerThread.setEnableMonitor(enableMonitor);
 		baseRocketMQConsumerThread.setMonitorInterval(monitorInterval);
+		if(liteTopics !=null && !liteTopics.isEmpty()) {
+			final String[] litemps = liteTopics.split("\\,");
+			baseRocketMQConsumerThread.setLiteTopics(litemps);
+			baseRocketMQConsumerThread.setLiteTopicStr(liteTopics);
+		}
+		baseRocketMQConsumerThread.setTopicsStr(topic);
 		return baseRocketMQConsumerThread;
 	}
 
@@ -370,14 +326,6 @@ public class BaseRocketMQConsumer extends ApplicationObjectSupport implements Ro
         this.invisibleDuration = invisibleDuration;
     }
 
-    public Boolean getAutoAck() {
-        return autoAck;
-    }
-
-    public void setAutoAck(Boolean autoAck) {
-        this.autoAck = autoAck;
-    }
-
     public Boolean getEnableSsl() {
         return enableSsl;
     }
@@ -431,11 +379,7 @@ public class BaseRocketMQConsumer extends ApplicationObjectSupport implements Ro
     }
 
  
-
-    public String getMessageModel() {
-        return messageModel;
-    }
-	
+ 
 	public long getMonitorInterval() {
 		return monitorInterval;
 	}
@@ -451,17 +395,5 @@ public class BaseRocketMQConsumer extends ApplicationObjectSupport implements Ro
 	public void setEnableMonitor(boolean enableMonitor) {
 		this.enableMonitor = enableMonitor;
 	}
-	
-	/**
-     *
-     *
-
-     BROADCASTING 
-
-
-     CLUSTERING 
-     */
-    public void setMessageModel(String messageModel) {
-        this.messageModel = messageModel;
-    }
+ 
 }

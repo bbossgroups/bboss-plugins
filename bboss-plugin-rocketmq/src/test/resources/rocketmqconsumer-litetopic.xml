@@ -1,0 +1,78 @@
+<properties>
+    
+    <property name="consumerPropes">
+        <propes>
+            <!-- 
+                   消费端扩展配置，暂时不用，可用于序列化和反序列化参数配置
+             -->
+
+            <property name="extendparam" value="30000">
+                <description> <![CDATA[  消费端扩展配置，暂时不用，可用于序列化和反序列化参数配置.]]></description>
+            </property>
+         
+
+        </propes>
+    </property>
+ 
+    <!--
+        rocketmqconsumer 参数说明（对应 BaseRocketMQConsumer / BaseRocketMQConsumerThread 的实现）：
+        - class：消费者实现类，需继承 RocketmqConsumer2ndStore 并实现 store(List<RocketmqMessage<T>>) 批量存储逻辑
+        - f:consumerPropes：消费端扩展配置（通过 attr:consumerPropes 引用上方 consumerPropes 属性），传给 key/value 反序列化器的 configure 方法
+        - f:topic：订阅的主题，多个主题用逗号分隔（topic.split(",")）；配置 f:liteTopics 时只取第一个主题作为绑定的父主题
+        - f:liteTopics：LiteTopic（轻量主题）订阅列表，多个用逗号分隔（liteTopics.split(",")），未配置或为空时走普通 SimpleConsumer 订阅 f:topic；配置后改用 LiteSimpleConsumer：
+                       通过 bindTopic(topics[0]) 绑定 f:topic 的第一个主题，再对每个 liteTopic 调用 subscribeLite(liteTopic) 订阅；
+                       Lite 模式下不会设置 subscriptionExpressions，f:tag 标签过滤不生效；
+                       consumerGroup 必须使用支持 Lite 模式的消费组（普通消费组会报 LITE 模式错误），且订阅数量受服务端 Lite 订阅配额限制；
+                       本配置使用专用组 etltopic-parent-lite（服务端需预先创建：mqadmin updateSubGroup -g etltopic-parent-lite -a "+lite.bind.topic=etltopic-parent,+lite.sub.model=Shared"），
+                       不要复用普通 SimpleConsumer 使用的 etltopic 组
+        - f:consumerGroup：消费组名称，SimpleConsumer 必填
+        - f:accessKey / f:secretKey：静态访问凭证，配置 accessKey 后启用 StaticSessionCredentialsProvider
+        - f:endpoints：RocketMQ 5.x Proxy 接入点地址，格式 ip1:8080;ip2:8080，必填（未配置时回退使用 namesrvAddr）
+        - f:maxPollRecords：每次从 RocketMQ 拉取的最大消息数量，同时也是批量消费的批次大小，未配置或<=0时默认 32
+        - f:workThreads：批量消费工作线程数，配置后创建线程池异步处理；未配置（或<=0）时在消费线程中同步处理
+        - f:workQueue：工作线程池队列长度，未配置或<=0时默认 100
+        - f:keyDeserializer：消息 key 反序列化器实现类，需实现 CodecDeserial，未配置时不反序列化 key
+        - f:valueDeserializer：消息内容反序列化器实现类，需实现 CodecDeserial，未配置时默认使用 BytesCodecDeserial
+        其他可选参数（本配置未使用）：
+        - f:tag：订阅标签过滤表达式，未配置时默认 "*" 订阅全部
+        - f:namespace：命名空间
+        - f:requestTimeout：请求超时时间，单位：毫秒，默认 10000
+        - f:awaitDuration：长轮询等待时间，单位：毫秒，默认 10000
+        - f:invisibleDuration：消息ack前的不可见时长，单位：毫秒，默认 43200000（12小时）
+        - f:receiveThreadNums：消费接收线程数，用于提升消息接收并发度，默认 3
+        - f:enableSsl：是否开启 SSL，未配置时默认 false
+        - f:securityToken / f:signature：访问凭证相关参数
+        - f:namesrvAddr：@Deprecated，仅当 endpoints 未配置时作为兼容回退
+        - f:messageModel：BROADCASTING / CLUSTERING，rocketmq-client-java 不支持，配置后会打印警告并忽略
+
+        rocketmq-client-java 注意事项：
+        - endpoints 为 RocketMQ 5.x Proxy 接入点地址，例如 172.24.176.18:8080（不再使用 namesrvAddr）
+        - 消费采用 SimpleConsumer 批量拉取（maxPollRecords）+手动ack模式：
+          store 批量存储成功后按 ConsumeResult 逐条ack，失败消息不ack等待重新投递
+        - messageModel 在 rocketmq-client-java 中不再生效，仅保留配置兼容
+        - 配置 f:liteTopics 时切换为 LiteSimpleConsumer 订阅 LiteTopic 消息（父主题取 f:topic 的第一个主题）
+
+        示例（已注释）：
+        f:tag="A"
+        f:topic="TestTopic"
+        f:endpoints="10.13.6.210:8082"
+    -->
+    <!--              f:tag="A"-->
+  
+    <property name="rocketmqconsumer"
+              class="org.frameworkset.rocketmq.TestRocketmqConsumer2ndStore"
+              f:consumerPropes="attr:consumerPropes"
+              f:topic="etltopic-parent"
+              f:liteTopics="lite-session-0,lite-session-1,lite-session-2"
+              f:consumerGroup="etltopic-parent"
+              f:accessKey="Rocketmq"
+              f:secretKey="12345678"
+              f:endpoints="172.24.176.18:18091"
+              f:maxPollRecords="1000"
+              f:workThreads="16"
+              f:workQueue="1000"
+              f:receiveThreadNums="16"
+              f:keyDeserializer="org.frameworkset.rocketmq.codec.StringCodecDeserial"
+              f:valueDeserializer="org.frameworkset.rocketmq.codec.StringCodecDeserial"
+    />
+</properties>

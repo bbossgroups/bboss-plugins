@@ -22,6 +22,7 @@ public class TestRocketmqProductorJson {
 		long sendEndTime = System.currentTimeMillis() + TimeUnit.MINUTES.toMillis(5);
 		//每30秒输出一次发送监控指标
 		MQProductorMonitor monitor = new MQProductorMonitor();
+		monitor.setTopic("etltopic");
 		monitor.start();
 		Runnable runnable = new Runnable() {
 			@Override
